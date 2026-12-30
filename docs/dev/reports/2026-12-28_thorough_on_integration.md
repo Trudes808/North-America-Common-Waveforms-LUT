@@ -15,7 +15,7 @@ Scratch: `<scratchpad>/thorough2/`. The mode itself: `2026-12-27_phase23e_thorou
 | 2418.75-2431.25 MHz | 148 / 2 | 151 / 2 |
 | the other 14 stored looks | 1,536 / 1,314 | 1,537 / 1,314 |
 | **costs**: seconds, the 14 / the four at 2.4 GHz | 2,197 / 3,789 | 2,878 / 6,421 |
-| **gets wrong**: names on signals that are not in the library, on noise | @NEGSHORT@ | @NEGSHORT2@ |
+| **gets wrong**: names on signals that are not in the library, on noise | 0 of 6,202 boxes | 0 of 6,202 boxes |
 | verified or confirmed names lost on the 18 looks | | **0** |
 
 - **The bands** (225-400, 960-1215, 1215-1400, 3450-3550 MHz) are kept out of by a table with a test, not by what the records hold. The earlier package did ask there: two of its four ways to plan an ask reached into 3450-3550 MHz (section 2).
@@ -194,9 +194,9 @@ New as a source set, `returning`: the four `REPEATING` sources and noise that re
 | signals no waveform makes (all of `OTHER`: 20 kinds, the same four and `periodic noise` among them) | 46 | 1,104 | 0 | 0 |
 | test transmitters of other bands | 23 | 435 | 0 | 0 |
 | boxes on noise | 23 | 552 | 0 | 0 |
-@DEAF@
+| recordings with nothing on the port, two radios, 50 to 125 MSps, their own detector's boxes | 24 | 3,007 | 0 | 0 |
 
-There is no finding to name, so no expected failure was added to the tests. 0 of 3,195 boxes says less than 1 in 1,000 (95 %) for these sources, not 10^-4. Two scenes a band were run of the first two rows and one of the others (the earlier package: six, three and two); the machine was too crowded for more.
+There is no finding to name, so no expected failure was added to the tests. 0 of 6,202 boxes says less than 5 in 10,000 (95 %) for these sources, not 10^-4. Two scenes a band were run of the first two rows and one of the others (the earlier package: six, three and two); the machine was too crowded for more.
 
 ## 5. The stored looks
 
