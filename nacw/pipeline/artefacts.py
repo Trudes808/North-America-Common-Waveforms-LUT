@@ -51,7 +51,8 @@ SSC_SPACING, SSC_WINDOW, SSC_MIN_LINES, SSC_FILL = (30.8e3, 35.0e3), 4e6, 12, 0.
 LINE_SHARE = 0.4
 CENTRE_SHARE = 0.05               # the leakage holds at least this much of a box about the tuned frequency, in the average or during the box (measured: 0.11 and
                                   # more on 161 recorded boxes; an emission tuned to, whose spectrum has a peak there too: 0.03 at most)
-CENTRE_ON_DB = 10.0               # ... and a box whose power steps up by this much, with no line that holds it, is a burst (recorded leakage: 9.2 dB at most)
+CENTRE_ON_DB, CENTRE_LINE_ON_DB = 10.0, 20.0     # ... and a box whose power steps up by the first is a burst, by the second even where one line holds it (recorded leakage: 9.2 dB
+                                  # at most), but for one that begins the recording: a receiver settling (15 to 26 dB, 99 % one line)
 STEADY_ON_DB = 1.0                # a box with no more power than its band had just before and after holds no burst
 STEADY_SIGMA = 8.0                # ... nor does one whose step in power is within this many standard deviations of noise (the detector
                                   # keeps the largest of some 10^6 cells: 5 are reached by chance)
@@ -464,7 +465,7 @@ def measure_box(iq, t0: float, t1: float, f_lo: float, f_hi: float, bin_hz: floa
 
 def measure_boxes(iq, boxes: list[tuple], max_fft: int = 1 << 20) -> list[dict]:
     """What the recording holds under every box (t0, t1, f_lo, f_hi, column Hz, row s) (tools/unlabelled_account.py lists the fields):
-    snr_db, on_db, left_db, right_db, line_share, line_hz, rbw_hz, obw_hz, obw_fc_hz, mirror_db, around_on_db, band_db. Boxes of
+    snr_db, on_db, left_db, right_db, line_share, line_hz, rbw_hz, obw_hz, obw_fc_hz, mirror_db, around_on_db, band_db; at_start where the recording begins with the box. Boxes of
     one transform length are measured together on the recording's arrays; a box's numbers do not depend on the others."""
     out: list[dict] = [{} for _ in boxes]
     groups: dict[int, list[int]] = {}
@@ -490,13 +491,14 @@ def _measure(iq, boxes: list[tuple], nfft: int, xp) -> list[dict]:
     def ix(f):
         return min(max(round((f - fc) / df + nfft / 2), 0), nfft)
     J = len(boxes)
-    pieces, near, geo = [], [], []                         # (start, length); box -> rows of its neighbours; bin ranges
+    pieces, near, geo, first = [], [], [], []               # (start, length); box -> rows of its neighbours; bin ranges
     for t0, t1, *_ in boxes:
         pieces.append((int(round(t0 * r)), int(round((t1 - t0) * r))))
     for b, (_, _, f_lo, f_hi, bin_hz, row_s) in enumerate(boxes):
         s, n = pieces[b]
         gap, m = int(2 * row_s * r), int(np.clip(n, 256, nfft))
         near.append([])
+        first.append(s <= gap)
         for a in (s - gap - m, s + n + gap):
             if held(iq, a, m):
                 near[b].append(len(pieces))
@@ -550,6 +552,8 @@ def _measure(iq, boxes: list[tuple], nfft: int, xp) -> list[dict]:
             if rows[0][1] > 0:
                 m["around_on_db"] = _db(rows[0][1], min(q[1] for q in rows[1:]))
             m["band_db"] = _db(rows[0][2], min(q[2] for q in rows[1:]))
+        if first[b]:
+            m["at_start"] = True                                # nothing before it in the recording
         out.append(m)
     return out
 
@@ -608,7 +612,7 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the average has an unmodulated line
     there and the box peaks on it or holds no burst, or when the line holds the box's power (a narrowband emission tuned to the centre peaks
     there too, but is no line). Leakage is there all the time at one level, so the line must hold CENTRE_SHARE of the box, and the box
-    may not step up by CENTRE_ON_DB; a box that fills the recording has no time outside it and is not taken for steady. `holds`: verified events cross the box: only a line that holds the box's
+    may not step up by CENTRE_ON_DB (by CENTRE_LINE_ON_DB where the line holds it: a carrier keyed on the tuned frequency); a box that fills the recording has no time outside it and is not taken for steady. `holds`: verified events cross the box: only a line that holds the box's
     power during the box is it (they stay listed as its contents)."""
     if hi - lo > MAX_LINE_BOX_HZ or not m:
         return None
@@ -616,12 +620,13 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     ls, bands, share = art.in_box(lo, hi)
     compared = m.get("on_db") not in (None, "")                         # there was a time outside the box to compare it with
     quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
+    keyed = on >= CENTRE_LINE_ON_DB and not m.get("at_start")            # a carrier that is switched on: no leakage
     if not holds and is_centre(lo, hi, art.av.fc, column_hz):
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         line = any(x.kind == "centre" for x in ls)
         held = float(m.get("line_share") or 0.0)
         steady = max(held, share) >= CENTRE_SHARE and on < CENTRE_ON_DB
-        if line and steady and (here or compared and quiet) or here and held >= LINE_SHARE:
+        if line and steady and (here or compared and quiet) or here and held >= LINE_SHARE and not keyed:
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
     if not holds and compared and quiet and m.get("mirror_db") not in (None, "") and art.av.skirt(lo, hi) and abs(float(m["mirror_db"])) <= max(
             1.5, 3 * 4.34 * math.sqrt(2.0 / max((hi - lo) * seconds, 1.0))):
@@ -635,7 +640,7 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     if own >= LINE_SHARE and m.get("line_hz") not in (None, ""):
         f = float(m["line_hz"])
         x = next((x for x in ls if abs(x.f - f) <= 2 * float(m["rbw_hz"]) + x.width), None)
-        if x is not None:
+        if x is not None and not (keyed and x.kind == "centre"):
             return x.kind, f"{x.name} at {x.f / 1e6:.4f} MHz holds {own:.2f} of the box's power" + source(x.kind)
     return None
 
