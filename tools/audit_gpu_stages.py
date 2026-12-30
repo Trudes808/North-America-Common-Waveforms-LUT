@@ -844,7 +844,7 @@ def stage_recorder(calls: list | None, errors: list):
 
 def run_bench_one(look: str, ladder: str, scratch: Path, calls: list | None) -> dict:
     """One `nacw classify` run of a look (an OTA stress capture with masks M12S, or "<preprocessed root>::<name>"),
-    stage 1 batched on CuPy, stages 2 / 3 on host arrays (ladder="host", today) or on device arrays ("device"), timed per
+    in quick mode (what is pinned), stage 1 batched on CuPy, stages 2 / 3 on host arrays (ladder="host", today) or on device arrays ("device"), timed per
     waveform and stage as tools/bench_ladder.py times them; the pinned rows checked for the nine stress captures."""
     import tempfile
 
@@ -872,7 +872,7 @@ def run_bench_one(look: str, ladder: str, scratch: Path, calls: list | None) -> 
         with bl.instrumented(sync) as (clock, phases), device_ladder(ladder == "device"), stage_recorder(calls, errors) as exc:
             t0 = time.perf_counter()
             try:
-                rc = cli.main(args + ["--no-write", "--attempt-decode", "--quiet", "--report-dir", str(report), "--measure", "batch"])
+                rc = cli.main(args + ["--quick", "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(report), "--measure", "batch"])
             except Exception as ex:  # noqa: BLE001  a device array the pipeline cannot take is a finding
                 rc = f"{type(ex).__name__}: {str(ex)[:200]} at {_inner(ex)}"
             total = time.perf_counter() - t0
@@ -885,7 +885,7 @@ def run_bench_one(look: str, ladder: str, scratch: Path, calls: list | None) -> 
     pinned = capture in BENCH_CAPTURES.values()
     diffs = (bl.check_rows(capture, "batch", report) if rc == 0 else [f"classify returned {rc}"]) if pinned else []
     stages = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
-    return {"kind": "bench", "capture": capture, "ladder": ladder, "rc": rc if isinstance(rc, int) else str(rc), "total_s": round(total, 2),
+    return {"kind": "bench", "mode": "quick", "capture": capture, "ladder": ladder, "rc": rc if isinstance(rc, int) else str(rc), "total_s": round(total, 2),
             "measure_s": round(phases["measure_s"], 2), "ladder_s": round(phases["ladder_s"], 2), "boxes_s": round(phases["boxes_s"], 2),
             "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2), "pinned": pinned, "pinned_ok": pinned and not diffs and mb.fallback_count() == 0,
             "n_diffs": len(diffs), "diffs": diffs[:400], "fallbacks": mb.fallback_count(), "stages": stages,
@@ -1224,7 +1224,7 @@ def run_batch(a) -> int:
 # ============================================================================================ live replays: today's stage-2/3 cost
 def run_live(a) -> int:
     """The live loop on the replay bands of tools/evaluate_live_realtime.py, the backlog worked off (budget --budget x
-    real time, --loops loops), stage 1 batched on CuPy, stages 2 / 3 as they run today (host arrays); seconds per
+    real time, --loops loops), in quick mode (what is pinned), stage 1 batched on CuPy, stages 2 / 3 as they run today (host arrays); seconds per
     waveform and stage from the same timers as tools/bench_ladder.py (every Verifier.verify / Demodulator.demod call,
     the spot checks', split children's and identity-linked searches' included)."""
     import cupy

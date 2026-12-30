@@ -1,14 +1,14 @@
-"""What `nacw classify --thorough` calls signals that are not in the library: the chance of a false name per box, measured (phase 23E).
+"""What `nacw classify` (thorough) and `nacw classify --quick` call signals that are not in the library: the chance of a false name per box, measured (phase 23E).
 
     python -m tools.audit_thorough run --out <dir> [--bands 2440 915 ...] [--scenes 4] [--sources other|returning|noise|library]
     python -m tools.audit_thorough deaf --out <dir> --root <folder of recordings with nothing on the port> ... [--max-rate 125e6]
-    python -m tools.audit_thorough look --select <look id of tools.wideband_looks> --mode default|thorough --out <dir>
+    python -m tools.audit_thorough look --select <look id of tools.wideband_looks> --mode quick|thorough --out <dir>
     python -m tools.audit_thorough table --out <dir>
 
 A scene is half a second at 20 MSps on the centre of a band, holding bursts of sources no waveform of the library makes (tools.audit_false_positives.other_piece: tones, chirps, pulses, random FSK, PSK, OFDM,
 spur combs, clipped and periodic noise ...) shaped like the waveforms of that band, or (returning) up to 0.4 s of what defeats a bound that counts samples as independent (REPEATING, and noise repeated at the
 own period of the waveform it is shaped like), or only noise, or (library) the test transmitters of waveforms of OTHER bands. Every burst gets a box of its own
-size and place or, every other one, a box five times as long and four times as wide. File mode goes through each scene as the default does and with --thorough. All names at verified or better are false; `library` counts
+size and place or, every other one, a box five times as long and four times as wide. File mode goes through each scene as --quick does and as the command without it does. Until 2026-12-29 the two were called `default` and `thorough`; `table` reads such results as quick. All names at verified or better are false; `library` counts
 one as false only when the waveform it names is not the transmitter's or one it shares its signature with."""
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ SOURCES = [s for s in OTHER if s not in ("zeros", "constant", "noise")]
 OWN_PERIOD = "noise at its own period"
 RETURNING = (*REPEATING, OWN_PERIOD)
 PER_SCENE = 24
+MODES = ("quick", "thorough")
 
 
 def targets(library: dict, fc: float) -> list[str]:
@@ -119,7 +120,7 @@ def cmd_run(a) -> None:
             data = out / f"{path.stem}.sigmf-data"
             (x * 0.02).astype(np.complex64).tofile(data)
             res = {"band": mhz, "sources": a.sources, "boxes": [[*b, *w] for b, w in zip(boxes, what)]}
-            for mode in ("default", "thorough"):
+            for mode in MODES:
                 regs = regions(boxes, mhz * 1e6)
                 cap = {"regions": regs, "n_frames": int(SECONDS / (ROWS * ROW)), "data_path": data, "dtype": "cf32_le", "rate": FS, "fc": mhz * 1e6, "observed": [(0.0, SECONDS)]}
                 t0 = time.time()
@@ -129,7 +130,7 @@ def cmd_run(a) -> None:
                              "names": [names(at[id(b.region)], b) for r in rows for b in r["_boxes"] if names(at[id(b.region)], b)["held"]]}
             data.unlink()
             path.write_text(json.dumps(res))
-            print(path.stem, {m: (res[m]["seconds"], len(res[m]["names"])) for m in ("default", "thorough")}, [n for n in res["thorough"]["names"]][:6], flush=True)
+            print(path.stem, {m: (res[m]["seconds"], len(res[m]["names"])) for m in MODES}, [n for n in res["thorough"]["names"]][:6], flush=True)
 
 
 def names(i: int, b) -> dict:
@@ -149,9 +150,10 @@ def cmd_table(a) -> None:
         r = json.loads(p.read_text())
         if "boxes" not in r:
             continue
+        r.setdefault("quick", r.get("default"))
         for *_, wide in r["boxes"]:
             boxes[r["sources"], "wide" if wide else "own"] += 1
-        for m in ("default", "thorough"):
+        for m in MODES:
             seconds[r["sources"], m] += r[m]["seconds"]
             for x in r[m]["names"]:
                 src, wide = r["boxes"][x["box"]][4:6]
@@ -165,9 +167,9 @@ def cmd_table(a) -> None:
             asked[w] += k
         by[r["sources"]].append(c["waveforms_per_box_max"])
     for (s, g), k in sorted(boxes.items()):
-        print(f"{s:8s} {g:5s} boxes {k:5d}: " + "; ".join(f"{m} verified {n[s, g, m, 'verified']}, confirmed {n[s, g, m, 'confirmed']}" for m in ("default", "thorough")))
+        print(f"{s:8s} {g:5s} boxes {k:5d}: " + "; ".join(f"{m} verified {n[s, g, m, 'verified']}, confirmed {n[s, g, m, 'confirmed']}" for m in MODES))
     for s, x in by.items():
-        print(f"{s}: waveforms asked of one box by the comb, at most {max(x)}; seconds " + ", ".join(f"{m} {seconds[s, m]:.0f}" for m in ("default", "thorough")))
+        print(f"{s}: waveforms asked of one box by the comb, at most {max(x)}; seconds " + ", ".join(f"{m} {seconds[s, m]:.0f}" for m in MODES))
     for k, c in bad.items():
         print(*k, c.most_common(20))
     print("channels asked:", dict(asked.most_common()))
@@ -181,12 +183,12 @@ def cmd_deaf(a) -> None:
             meta = next(iter(d.glob("*.sigmf-meta")), None)
             if meta is None or not meta.with_suffix(".sigmf-data").exists() or json.loads(meta.read_text())["global"]["core:sample_rate"] > a.max_rate:
                 continue
-            for mode in ("default", "thorough"):
+            for mode in MODES:
                 o = Path(a.out) / mode / root.name / d.name
                 if (o / "lut_boxes.csv").exists():
                     continue
                 t0 = time.time()
-                cli.main(["classify", str(d), "--masks", "M12S", "--no-write", "--quiet", "--attempt-decode", "--report-dir", str(o), *(["--thorough"] if mode == "thorough" else [])])
+                cli.main(["classify", str(d), "--masks", "M12S", "--no-write", "--quiet", "--attempt-decode", "--report-dir", str(o), *(["--quick"] if mode == "quick" else [])])
                 with open(o / "lut_boxes.csv", newline="") as f:
                     rows = list(csv.DictReader(f))
                 held = Counter(x.rsplit(":", 1)[0] for r in rows for x in [f"{r['waveform']}:{r['level']}:1" if r["level"] in ("verified", "confirmed") else "", *r["contains"].split(";")] if x)
@@ -248,14 +250,14 @@ def cmd_look(a) -> int:
     cascade.run_capture = counted
     from nacw.core import backend
     return wideband_looks.main(["one", "--min-rate", "5e6", "--select", a.select, "--out", str(out), "--measure", "batch", "--stages", "device" if backend.default_xp() is not np else "host",
-                                *(["--thorough"] if a.mode == "thorough" else []), *(["--time-budget", str(a.time_budget)] if a.time_budget else [])])
+                                *(["--quick"] if a.mode == "quick" else []), *(["--time-budget", str(a.time_budget)] if a.time_budget else [])])
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("run", "deaf", "look", "table"))
     ap.add_argument("--select")
-    ap.add_argument("--mode", choices=("default", "thorough"), default="thorough")
+    ap.add_argument("--mode", choices=MODES, default="thorough")
     ap.add_argument("--time-budget", type=float, default=None)
     ap.add_argument("--out", required=True)
     ap.add_argument("--bands", type=float, nargs="*", default=BANDS)

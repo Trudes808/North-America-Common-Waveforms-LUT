@@ -3,6 +3,8 @@ with the per-track ladder's results.
 
     python -m pytest -q tests/test_grouped_ladder.py                     # the driver's rules, many-emission stage calls
     python -m pytest -q -m "data and slow" tests/test_grouped_ladder.py  # both ladders on real captures, every row and box
+
+The runs on real captures are of quick mode (`nacw classify --quick`), whose rows are the pinned ones.
 """
 from __future__ import annotations
 
@@ -203,7 +205,7 @@ def test_grouped_and_per_track_ladders_agree(capture, ota, tmp_path, monkeypatch
     out = {}
     for lad in ("per-track", "grouped"):
         rep = tmp_path / lad
-        assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
+        assert cli.main(["classify", "--quick", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
                          "--report-dir", str(rep), "--measure", "batch", "--stages", "host", "--ladder", lad]) == 0
         out[lad] = (_rows(rep / "lut_regions.csv"), _rows(rep / "lut_boxes.csv"))
     (ra, ba), (rb, bb) = out["per-track"], out["grouped"]

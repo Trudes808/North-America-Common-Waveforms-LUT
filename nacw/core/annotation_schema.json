@@ -261,7 +261,7 @@
       },
       "attempts": {
        "type": "array",
-       "description": "only with --thorough: every waveform asked at this box's place, with what its own events in the box reach, or refused",
+       "description": "not with --quick: every waveform asked at this box's place, with what its own events in the box reach, or refused",
        "items": {
         "type": "object",
         "description": "",
@@ -288,7 +288,7 @@
       },
       "unasked": {
        "type": "array",
-       "description": "only with --thorough: waveforms not asked here, or not on every channel: the time budget was over (the id alone), or by rule (a word behind the id)",
+       "description": "not with --quick: waveforms not asked here, or not on every channel: the time budget was over (the id alone), or by rule (a word behind the id)",
        "items": {
         "type": "string",
         "description": "waveform id; with :band_limit, a band this mode keeps out of (nacw/pipeline/limits.py); with :best_guess_only, a waveform no test of which can reach verified"
@@ -599,7 +599,16 @@
     "options": {
      "type": "object",
      "description": "the options that can change a label",
-     "properties": {}
+     "properties": {
+      "mode": {
+       "type": "string",
+       "description": "thorough: every possibility was gone through (the command as it is); quick: --quick. Not in files written before 2026-12-29, which are quick unless they have thorough: true",
+       "enum": [
+        "thorough",
+        "quick"
+       ]
+      }
+     }
     },
     "date": {
      "type": "string",

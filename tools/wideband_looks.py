@@ -2,11 +2,12 @@
 
     python -m tools.wideband_looks list [--min-rate 50e6]
     python -m tools.wideband_looks run --out <dir> [--select <substr> ...] [--redo] [--wait-gpu 600]
-            [--measure batch --stages device]
+            [--measure batch --stages device] [--quick | --time-budget <s>]
 
 `list` names every recording under the OOD_captures root that has detector output (OTA mask arrays; the sweep and X410
 snippet folders) with its rate, seconds and analysed seconds. `run` classifies each in file mode (`nacw classify
---attempt-decode --no-write`) into <out>/<look id>/ and adds run.json (rate, centre, seconds, engine, commit, stage
+--no-write`, which goes
+through every possibility; `--quick` for the first answers, the mode every stored run before 2026-12-29 has) into <out>/<look id>/ and adds run.json (mode, rate, centre, seconds, engine, commit, stage
 fallbacks); a look that already has a run.json is skipped, so a run that was cut off continues. Nothing is written
 beside the recordings. tools/wideband_scorecard.py scores such a folder.
 
@@ -130,6 +131,17 @@ def commit() -> str:
     return r.stdout.strip()
 
 
+def mode_of(extra: list[str] | None) -> str:
+    return "quick" if "--quick" in (extra or []) else "thorough"
+
+
+def finished(out: Path) -> dict | None:
+    """The run.json `classify` wrote here last (the command's own file of that name is no end of a look)."""
+    p = out / "run.json"
+    info = json.loads(p.read_text()) if p.exists() else {}
+    return info if "run_seconds" in info else None
+
+
 def classify(look: Look, out: Path, measure: str, stages: str, extra: list[str] | None = None) -> dict:
     """File mode on one look; the report files and run.json in `out`."""
     from nacw import cli
@@ -139,14 +151,14 @@ def classify(look: Look, out: Path, measure: str, stages: str, extra: list[str] 
     mb.reset_fallbacks()
     stage_engine.reset_fallbacks()
     t0 = time.time()
-    rc = cli.main(["classify", *look.classify_args(), "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(out),
+    rc = cli.main(["classify", *look.classify_args(), "--no-write", *(["--attempt-decode"] if "--quick" in (extra or []) else []), "--quiet", "--report-dir", str(out),
                    "--measure", measure, "--stages", stages, *(extra or [])])
-    info = {**asdict(look), "rc": rc, "run_seconds": round(time.time() - t0, 1), "measure": measure, "stages": stages,
+    info = {**asdict(look), "mode": mode_of(extra), "rc": rc, "run_seconds": round(time.time() - t0, 1), "measure": measure, "stages": stages,
             "backend": os.environ.get("NACW_BACKEND", ""), "commit": commit(), "measure_fallbacks": mb.fallback_count(),
             "stage_fallbacks": stage_engine.fallback_count(), "fallback_events": [str(e)[:300] for e in stage_engine.fallback_events()][:20]}
     if "--first-part-only" not in (extra or []):
         info["analysed_s"] = look.seconds            # phase 11A: file mode goes through the whole recording
-    if (out / "run.json").exists() and "--thorough" in (extra or []):
+    if (out / "run.json").exists() and mode_of(extra) == "thorough":
         info["thorough"] = json.loads((out / "run.json").read_text())["thorough"]
     for p in out.glob("sdw_*.json"):                 # every measured number of every track: large, and not scored
         p.unlink()
@@ -165,10 +177,14 @@ def main(argv=None) -> int:
     ap.add_argument("--measure", default="batch")
     ap.add_argument("--stages", default="device")
     ap.add_argument("--split-wide", action="store_true")
-    ap.add_argument("--thorough", action="store_true", help="nacw classify --thorough")
-    ap.add_argument("--time-budget", type=float, default=None, help="with --thorough: seconds a look")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--quick", action="store_true", help="nacw classify --quick --attempt-decode: the first answers")
+    how.add_argument("--thorough", action="store_true", help="the default; accepted for old command lines")
+    ap.add_argument("--time-budget", type=float, default=None, help="seconds a look (not with --quick)")
     ap.add_argument("--wait-gpu", type=float, default=0.0, metavar="S", help="before each look wait up to S seconds for the GPU to be free")
     a = ap.parse_args(argv)
+    if a.quick and a.time_budget is not None:
+        ap.error("--time-budget is not an option of --quick")
     looks = [x for x in discover(None, a.min_rate, a.max_rate) if not a.select or any(s in x.id for s in a.select)]
     if a.command == "list":
         for x in looks:
@@ -177,13 +193,18 @@ def main(argv=None) -> int:
         return 0
     if not a.out:
         ap.error("run needs --out")
-    more = [*(["--split-wide"] if a.split_wide else []), *(["--thorough"] if a.thorough else []), *(["--time-budget", str(a.time_budget)] if a.time_budget is not None else [])]
+    more = [*(["--split-wide"] if a.split_wide else []), *(["--quick"] if a.quick else []), *(["--time-budget", str(a.time_budget)] if a.time_budget is not None else [])]
     if a.command == "one":
         x = next(x for x in looks if x.id == a.select[0])
         return classify(x, Path(a.out), a.measure, a.stages, more or None)["rc"]
+    mixed = 0
     for i, x in enumerate(looks):
         out = Path(a.out) / x.id
-        if (out / "run.json").exists() and not a.redo:
+        old = finished(out)
+        if old is not None and not a.redo:
+            if old.get("mode", "thorough" if "thorough" in old else "quick") != mode_of(more):
+                print(f"[{i + 1}/{len(looks)}] {x.id}: {out} holds a run of the other mode: another --out, or --redo", flush=True)
+                mixed += 1
             continue
         waited = wait_gpu(a.wait_gpu) if a.wait_gpu else 0.0
         # one process per look: the GPU is released between looks, and a crash ends one look only
@@ -195,7 +216,7 @@ def main(argv=None) -> int:
             print(f"[{i + 1}/{len(looks)}] {x.id}: {info['run_seconds']:.0f} s (waited {waited:.0f}), {info['stage_fallbacks']} stage fallbacks", flush=True)
         else:
             print(f"[{i + 1}/{len(looks)}] {x.id}: FAILED\n{r.stderr[-2000:]}", flush=True)
-    return 0
+    return int(mixed > 0)
 
 
 if __name__ == "__main__":

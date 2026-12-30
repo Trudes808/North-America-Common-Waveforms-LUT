@@ -1,5 +1,8 @@
 """Small synthetic looks with the wave-3E waveforms among others (tools/wave3e_scene.py) through file mode: each reaches its level at its own channel, the label names the modulation, and
-nothing verifies as another."""
+nothing verifies as another.
+
+What is asserted was set down for quick mode (`nacw classify --quick`), which is what runs here.
+"""
 from __future__ import annotations
 
 import csv
@@ -17,7 +20,7 @@ def test_scene_reaches_its_levels(tmp_path):
     for fc, scene in ((168e6, vhf), (842e6, lmr)):
         d = tmp_path / f"{fc / 1e6:.0f}"
         wave3c_scene.build(d / "x", 50e6, fc, 1.0, 22.0, scene=scene, name="wave3e_scene")
-        main(["classify", str(d / "x"), "--no-write", "--report-dir", str(d / "r"), "--quiet", "--attempt-decode"])
+        main(["classify", "--quick", str(d / "x"), "--no-write", "--report-dir", str(d / "r"), "--quiet", "--attempt-decode"])
         got = [(r["waveform"], float(r["fc_hz"]), LEVEL.get(r["level"], 0), r["estimate"]) for r in csv.DictReader(open(d / "r" / "lut_emitters.csv"))]
         got += [(r["waveform"], 0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])), LEVEL.get(r["level"], 0), r["label"]) for r in csv.DictReader(open(d / "r" / "lut_boxes.csv"))]
         for w, f, _ in scene:

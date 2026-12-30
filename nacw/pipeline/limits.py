@@ -1,6 +1,6 @@
-"""The bands file mode's `--thorough` keeps out of, whatever a record or a verifier says: one table, read before an ask is planned (pipeline.thorough, emitters.find_rare, cascade.run_capture).
+"""The bands file mode's comb (all runs but `--quick`) keeps out of, whatever a record or a verifier says: one table, read before an ask is planned (pipeline.thorough, emitters.find_rare, cascade.run_capture).
 
-The project identifies civil transmissions on the receive side. In the bands below the default does what docs/PLAN.md allows (at 3450-3550 MHz the search for the block every 5G carrier sends) and the
+The project identifies civil transmissions on the receive side. In the bands below quick mode does what docs/PLAN.md allows (at 3450-3550 MHz the search for the block every 5G carrier sends) and the
 thorough mode adds nothing to it, except the ids a row names, each on the channel the row names. The rule does not rest on the records: a record or a verifier added later that would put a waveform here is
 dropped here, and counted (`band_limited` in run.json; `unasked` of the box: "<waveform>:band_limit").
 
@@ -25,7 +25,7 @@ LIMITS = (
     Limit(960e6, 1215e6, {"dme": None, "ssr_interrogation_1030": 1030e6, "mode_s_adsb_1090": 1090e6, "ssr_mode_ac_reply_1090": 1090e6, "uat_978": 978e6, "uat_978_ground_uplink": 978e6},
           "DME pulse pairs, the civil formats at 1030 and 1090 MHz and UAT at 978 MHz only"),
     Limit(1215e6, 1400e6, why="nothing is asked"),
-    Limit(3450e6, 3550e6, why="nothing beyond the default's search for the 5G block"),
+    Limit(3450e6, 3550e6, why="nothing beyond quick mode's search for the 5G block"),
 )
 BANDS = tuple((x.f_lo, x.f_hi) for x in LIMITS)
 
@@ -65,7 +65,7 @@ def outside(waveform: str, bands: list) -> list:
 
 
 def within(xs: list, cap: int, free=None) -> list:
-    """The first `cap` of xs, and of the rest those `free` (a test) lets through: --thorough has no cap on tracks but in the bands of the table, where the default's stays."""
+    """The first `cap` of xs, and of the rest those `free` (a test) lets through: without --quick there is no cap on tracks but in the bands of the table, where quick mode's stays."""
     return xs[:cap] if free is None else [x for i, x in enumerate(xs) if i < cap or free(x)]
 
 

@@ -1,6 +1,9 @@
 """Phase 21T: tight boxes (core.extent, pipeline.tighten, pipeline.live_tight). Every waveform states the extent it can, and its own test transmitter's frames lie there; a box that is
 clearly too wide for what was found in it gives way to one box per emission; what is left stays open; nothing gets a better label, level or name than its emission; `--no-tighten`
-writes the detector's boxes."""
+writes the detector's boxes.
+
+The runs of the command are of quick mode (--quick); what the default writes more is tested in test_thorough.py.
+"""
 from __future__ import annotations
 
 import csv
@@ -344,7 +347,7 @@ def test_two_packets_in_one_energy_burst_are_two():
 
 # ------------------------------------------------------------------------------------------------ files
 def classify(inp, report, *extra) -> dict:
-    assert cli.main(["classify", str(inp), "--attempt-decode", "--quiet", "--report-dir", str(report), *extra]) == 0
+    assert cli.main(["classify", "--quick", str(inp), "--attempt-decode", "--quiet", "--report-dir", str(report), *extra]) == 0
     return load(report / "annotated" / "fm.sigmf-meta") if (report / "annotated" / "fm.sigmf-meta").exists() else {}
 
 

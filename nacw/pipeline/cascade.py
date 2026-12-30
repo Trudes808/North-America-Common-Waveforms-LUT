@@ -566,7 +566,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     analyses (CaptureIQ.max_samples) is gone through in windows (pipeline.windows; `whole=False`: the first pass only), and boxes left
     open that a receiver artefact explains take its label as a best guess (pipeline.artefacts; `receiver_profile`: the file or folder of the
     receiver's profile, "none", or None: the one kept for the serial in the recording's metadata, pipeline.receiver_profile). Phase 23E: `thorough`, a
-    pipeline.thorough.Budget: no caps on tracks (but in the bands of pipeline.limits), and after the ladder and the emitter search every other waveform a box could be is asked (thorough.comb)"""
+    pipeline.thorough.Budget (what `nacw classify` passes; None, the default here, is its `--quick`): no caps on tracks (but in the bands of pipeline.limits), and after the ladder and the emitter search every other waveform a box could be is asked (thorough.comb)"""
     t0 = time.time()
     free = None if thorough is None else lambda t: not limits.touches(t.f_lo, t.f_hi)      # the tracks no cap holds back
     tracks = build_tracks(cap["regions"], cap["n_frames"])

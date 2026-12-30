@@ -105,7 +105,7 @@ def run_one(p: dict, out: Path, device: str, measure: str, stages: str, keep_iq:
     look.classify_args = lambda: [look.source, "--masks", "M12S"]            # type: ignore[method-assign]
     if stages == "device":
         wait_gpu(wait)
-    info = classify(look, d, measure, stages)
+    info = classify(look, d, measure, stages, ["--quick"])      # what tests/data/wideband_looks pins is quick mode
     info.update({"site": p["site"], "plan": p, "detector": det, "prepare_seconds": round(t1 - t0, 1)})
     (d / "run.json").write_text(json.dumps(info, indent=1))
     if not keep_iq:

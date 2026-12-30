@@ -1,7 +1,7 @@
 """A synthetic wide look with the land-mobile and ISM 900 waveforms side by side, from their test transmitters (wave 3C).
 
     python -m tools.wave3c_scene --out <folder> [--rate 100e6] [--fc 897e6] [--seconds 0.6] [--snr 18]
-    nacw classify <folder> --attempt-decode --no-write --report-dir <report>
+    nacw classify --quick <folder> --attempt-decode --no-write --report-dir <report>
     python -m tools.plot_spectrograms <folder> --report <report> --box-levels --montage <figure.jpg>
 
 Every emission is one test transmitter's (nacw/synth/waveforms) for the length of the look, moved to its channel by its spectrum, at --snr dB (within 4 dB, drawn) over the noise in its own channel as its

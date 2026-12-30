@@ -7,6 +7,8 @@ table. Pinned: the level every expected emitter reaches (expected.csv), misses i
 emitters of the recordings (FM 98.9 MHz, P25 852.6875 MHz). An engine may not differ from it.
 
     python -m pytest -m data tests/test_wideband_looks.py            (slow; re-pin with NACW_PIN_WIDEBAND=1 on the legacy engine)
+
+The pinned levels are of quick mode (`nacw classify --quick`, the command's default until 2026-12-29), and the run here is made with --quick.
 """
 from __future__ import annotations
 
@@ -51,7 +53,7 @@ def _derived_level(tmp_path, p, engine, monkeypatch) -> list[tuple]:
     mb.reset_fallbacks()
     stage_engine.reset_fallbacks()
     rep = tmp_path / "rep"
-    assert cli.main(["classify", str(meta.parent), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(rep),
+    assert cli.main(["classify", "--quick", str(meta.parent), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(rep),
                      "--measure", measure, "--stages", stages]) == 0
     assert mb.fallback_count() == 0 and stage_engine.fallback_count() == 0, stage_engine.fallback_events()
     heard = {(w, f) for lk, w, f in load_ceiling() if lk == p["source"]}

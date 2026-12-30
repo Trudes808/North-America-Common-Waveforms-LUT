@@ -2,7 +2,8 @@
 # LUT stress run on the 491.52 MSps X410 captures (tools/x410_491_sweep.sh): detector at full native resolution
 # (Holohub preprocess_dataset.py --full-resolution with the M12-S live config), then `nacw classify` with the decoders,
 # the per-capture evaluation and the spectrogram figures.
-#   CAPS=~/Datasets/ARGUS/OOD_captures/x410_491_2026-11-16 REPORT=/tmp/lut_x410_491 ./tools/x410_491_lut_run.sh [preprocess|classify|evaluate|plot|all]
+#   CAPS=~/Datasets/ARGUS/OOD_captures/x410_491_2026-11-16 REPORT=/tmp/lut_x410_491 ./tools/x410_491_lut_run.sh [preprocess|classify|evaluate|plot|all] [--quick]
+# Every possibility is gone through; --quick (or QUICK=1) stops at the first answers, as every run of these captures before 2026-12-29 did.
 # GEOMETRY=native (default: preprocess_dataset.py --full-resolution) or GEOMETRY=rt (the live real-time downsample
 # front end, the trained geometry) for the A/B; outputs get a _rt suffix.
 set -uo pipefail
@@ -14,6 +15,7 @@ if [[ "${GEOMETRY}" == "rt" ]]; then GEOM_FLAG=""; SUF="_rt"; else GEOM_FLAG="--
 PRE=${PRE:-${CAPS}_preprocessed_m12s_${GEOMETRY}}
 REPORT=${REPORT:-/tmp/lut_x410_491${SUF}}
 STEP=${1:-all}
+if [[ "${2:-}" == "--quick" || "${QUICK:-}" == "1" ]]; then MODE=(--quick --attempt-decode); else MODE=(); fi
 cd "${HERE}"
 if [[ "${STEP}" == "preprocess" || "${STEP}" == "all" ]]; then
   echo "== preprocess (M12-S, ${GEOMETRY} geometry) -> ${PRE}"
@@ -22,9 +24,9 @@ if [[ "${STEP}" == "preprocess" || "${STEP}" == "all" ]]; then
   sudo -n chown -R "$(id -u):$(id -g)" "${PRE}" 2>/dev/null || true
 fi
 if [[ "${STEP}" == "classify" || "${STEP}" == "all" ]]; then
-  echo "== classify (decoders on) -> ${REPORT}"
+  echo "== classify ${MODE[*]:-(every possibility)} -> ${REPORT}"
   mkdir -p "${REPORT}"
-  python3 -m nacw.cli classify "${PRE}" --no-write --attempt-decode --report-dir "${REPORT}" --quiet 2>&1 | tee "${REPORT}/classify.log" | tail -5
+  python3 -m nacw.cli classify "${PRE}" --no-write ${MODE[@]+"${MODE[@]}"} --report-dir "${REPORT}" --quiet 2>&1 | tee "${REPORT}/classify.log" | tail -5
 fi
 if [[ "${STEP}" == "evaluate" || "${STEP}" == "all" ]]; then
   echo "== evaluate -> tests/results/lut_real_eval_x410_491${SUF}.md"

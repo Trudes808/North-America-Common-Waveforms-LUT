@@ -28,6 +28,8 @@ stage call may have failed (core.stage_engine.FALLBACKS: an exception in a verif
 NACW_TEST_TIMINGS=<file> appends the seconds of the measurement, the ladder and the whole run of every case.
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1] [-k batch-numpy]
+
+These pins are of quick mode (`nacw classify --quick`, the command's default until 2026-12-29), and every run here is made with --quick.
 """
 from __future__ import annotations
 
@@ -113,7 +115,7 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     stage_engine.reset_fallbacks()
     clock = _time_phases(monkeypatch)
     t_start = time.perf_counter()
-    assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
+    assert cli.main(["classify", "--quick", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
                      "--report-dir", str(tmp_path), "--measure", measure, "--stages", stages]) == 0
     _record_timing(capture, measure + ("" if stages == "host" else "-" + stages), backend, clock, time.perf_counter() - t_start)
     new = read_rows(tmp_path / "lut_regions.csv")
@@ -179,7 +181,7 @@ def test_data_root_finds_the_recordings(tmp_path, capsys):
     if pre is None:
         pytest.skip("lut_sweep_2026-11-10_preprocessed_m12s not found")
     root = pre.parent / "lut_sweep_2026-11-10"
-    assert cli.main(["classify", str(pre), "--data-root", str(root), "--select", "fm_broadcast_85", "--no-write", "--attempt-decode",
+    assert cli.main(["classify", "--quick", str(pre), "--data-root", str(root), "--select", "fm_broadcast_85", "--no-write", "--attempt-decode",
                      "--quiet", "--report-dir", str(tmp_path)]) == 0
     rows = read_rows(tmp_path / "lut_regions.csv")
     assert rows and all(r["sdw_measured"] == "True" for r in rows)

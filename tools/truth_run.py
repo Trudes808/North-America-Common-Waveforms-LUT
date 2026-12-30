@@ -8,7 +8,8 @@
 
 Sets and their adapters: tools/truth_sets.py. What is right for each class: tools/truth_expect.py (docs/dev/truth_expectations.md).
 
-`run` makes metadata of our own in <work>/in (a link to the samples, or a cut that is deleted after the run) and calls `nacw classify --no-write --attempt-decode` as a user would.
+`run` makes metadata of our own in <work>/in (a link to the samples, or a cut that is deleted after the run) and calls `nacw classify --no-write` as a user would: with `--quick --attempt-decode` unless
+`--mode default` is given, because tests/data/truth_floor.csv was measured so. Each run's run.json has its `mode`; runs of the default lie and are scored beside the quick ones (boxes `truth_default`, `detector_default`).
 --boxes truth: the true emissions are the detections (stages 1 to 3 alone). --boxes detector: the masks of the fine-tuned detector (tools/detect_look.py), made once per recording
 and kept in <work>/masks. --fc presents the same samples at another centre frequency. Every run waits until no process of this account holds the GPU and no quiet slot is fresh.
 Of a run lut_boxes.csv stays, and lut_regions.csv without the columns that hold what was decoded.
@@ -111,10 +112,11 @@ def trim(out: Path) -> None:
             w.writerows(rows)
 
 
+MODES = {"quick": ("--quick", "--attempt-decode"), "default": ()}      # of `nacw classify`
 KEEP = ("lut_boxes.csv", "lut_regions.csv", "run.json", "failed.json")
 
 
-def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: tuple = ()) -> dict:
+def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: str = "quick") -> dict:
     """run_locked under a lock of its own (<work>/locks/<tag>.lock, held by the kernel until the process ends): a run another process is doing now is left to it."""
     lock = work / "locks" / (tag.replace("/", "_") + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -124,14 +126,19 @@ def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: tu
         except BlockingIOError:
             print(f"{tag}: skipped, another process is doing it", flush=True)
             return {"rc": 0, "skipped": True}
-        return run_locked(cases, work, boxes, cpu, tag, more)
+        return run_locked(cases, work, boxes, cpu, tag, mode)
 
 
-def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: tuple) -> dict:
+def mode_of(info: dict) -> str:
+    """`quick` or `default` of a run's run.json; one written before 2026-12-29 is quick unless it was given --thorough."""
+    return info.get("mode") or ("default" if "--thorough" in info.get("options", ()) else "quick")
+
+
+def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: str) -> dict:
     """One `nacw classify` over a few recordings; its report in <work>/out/<tag>."""
     out, src = work / "out" / tag, work / "in" / tag.replace("/", "_")
-    if (out / "run.json").exists():
-        return json.loads((out / "run.json").read_text())
+    if (out / "run.json").exists() and "cases" in (old := json.loads((out / "run.json").read_text())):      # (the command itself writes a run.json too: that is no end of a run)
+        return old
     if boxes == "detector":
         detect(cases, work, "cpu" if cpu else "cuda")
     for c in cases:
@@ -148,13 +155,14 @@ def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: t
     env = dict(os.environ, NACW_RECEIVER_PROFILES="", **({"NACW_BACKEND": "numpy", "CUDA_VISIBLE_DEVICES": ""} if cpu else {"NACW_BACKEND": "cupy"}))
     waited = 0.0 if cpu else wait_gpu()
     t0 = time.time()
-    r = subprocess.run([sys.executable, "-W", "ignore", "-m", "nacw.cli", "classify", str(src), *(["--masks", "M12S"] if boxes == "detector" else []), "--no-write", "--attempt-decode",
-                        "--quiet", "--report-dir", str(out), "--measure", "batch", "--stages", "host" if cpu else "device", *more], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-W", "ignore", "-m", "nacw.cli", "classify", str(src), *(["--masks", "M12S"] if boxes == "detector" else []), "--no-write", *MODES[mode],
+                        "--quiet", "--report-dir", str(out), "--measure", "batch", "--stages", "host" if cpu else "device"], env=env, capture_output=True, text=True)
     info = {"set": cases[0].set, "boxes": boxes, "fc": cases[0].fc, "cases": [c.name for c in cases], "signal_s": sum(c.seconds for c in cases), "rate": cases[0].rate,
-            "run_s": round(time.time() - t0, 1), "waited_s": round(waited, 1), "cpu": cpu, "options": list(more), "peak_gb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1), "rc": r.returncode, "stderr": r.stderr[-1500:] if r.returncode else ""}
+            "run_s": round(time.time() - t0, 1), "waited_s": round(waited, 1), "cpu": cpu, "mode": mode, "options": list(MODES[mode]), "peak_gb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1), "rc": r.returncode, "stderr": r.stderr[-1500:] if r.returncode else ""}
     trim(out)
     for p in src.rglob("*.sigmf-data"):
         p.unlink()
+    (out / "run.json").unlink(missing_ok=True)
     if r.returncode == 0:
         (out / "run.json").write_text(json.dumps(info, indent=1))
     else:
@@ -182,8 +190,8 @@ def cmd_run(a) -> int:
     for (rate, _), cs in groups.items():
         for i in range(0, len(cs), k):
             g = cs[i: i + k]
-            tag = f"{a.set}/{a.boxes}{'_thorough' if a.thorough else ''}/{g[0].fc / 1e6:g}/" + (g[0].name if k == 1 else f"r{rate / 1e6:g}_{i // k:03d}")
-            bad += run_group(g, Path(a.work), a.boxes, a.cpu, tag, ("--thorough",) if a.thorough else ())["rc"] != 0
+            tag = f"{a.set}/{a.boxes}{'_default' if a.mode == 'default' else ''}/{g[0].fc / 1e6:g}/" + (g[0].name if k == 1 else f"r{rate / 1e6:g}_{i // k:03d}")
+            bad += run_group(g, Path(a.work), a.boxes, a.cpu, tag, a.mode)["rc"] != 0
     return int(bad > 0)
 
 
@@ -299,7 +307,7 @@ def cmd_score(a) -> int:
                 by[r["capture"]].append(r)
         runs.append({k: v for k, v in info.items() if k not in ("cases", "stderr")})
         for name in info["cases"]:
-            e, b = score_case(index[key][name], by.get(name, []), info["boxes"], "_thorough" if "--thorough" in info.get("options", ()) else "")
+            e, b = score_case(index[key][name], by.get(name, []), info["boxes"], "_default" if mode_of(info) == "default" else "")
             ems += e
             bxs += b
     write(out / "emissions.csv", ems)
@@ -576,7 +584,9 @@ def main(argv=None) -> int:
             p.add_argument("--boxes", choices=("truth", "detector"), default="truth")
             p.add_argument("--cpu", action="store_true")
             p.add_argument("--group", type=int, default=None)
-            p.add_argument("--thorough", action="store_true", help="passed on to `nacw classify` (a tree that has the option); such runs are kept and scored beside the others")
+            how = p.add_mutually_exclusive_group()
+            how.add_argument("--mode", choices=tuple(MODES), default="quick", help="quick: `nacw classify --quick --attempt-decode`, what the pinned floors were measured with; default: the command as it is, every possibility. Kept and scored apart")
+            how.add_argument("--thorough", dest="mode", action="store_const", const="default", help="--mode default")
         if name == "direct":
             p.add_argument("--ids", nargs="*", default=None, help="ask these waveforms instead of the class's own, at --at")
             p.add_argument("--at", type=float, default=2441e6)

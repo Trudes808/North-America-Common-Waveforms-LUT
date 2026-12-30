@@ -4,7 +4,9 @@ from __future__ import annotations
 import csv
 import json
 import re
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -176,3 +178,36 @@ def test_a_run_another_process_is_doing_is_left_to_it(tmp_path, monkeypatch, cap
     hold.kill()
     hold.wait()
     assert R.run_group([], tmp_path, "truth", True, "s/truth/1/a") == {"rc": 0} and done == ["s/truth/1/b", "s/truth/1/a"]
+
+
+def test_the_two_modes_of_the_command_never_share_a_folder(tmp_path, monkeypatch):
+    """The pinned floors were measured in quick mode: that is what the harness runs unless it is told otherwise. Runs of the default lie apart, and each run.json says its mode."""
+    case = SimpleNamespace(set="s", name="a", fc=1e9, rate=1e6, seconds=1.0, truth=[])
+    monkeypatch.setitem(R.SETS, "oracle", lambda **k: [case])
+    monkeypatch.setattr(R, "group_size", lambda name: 1)
+    monkeypatch.setattr(R, "prepare", lambda c, src, boxes: src.mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(R, "trim", lambda out: None)
+    ran = []
+
+    def run(cmd, **k):
+        ran.append(cmd[cmd.index("classify"):])
+        out = Path(cmd[cmd.index("--report-dir") + 1])
+        if "--quick" not in cmd:
+            (out / "run.json").write_text(json.dumps({"tool": "nacw classify"}))      # as the command does
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(R.subprocess, "run", run)
+    for more in ([], ["--mode", "default"], ["--thorough"], []):
+        assert R.main(["run", "oracle", "--work", str(tmp_path), "--cpu", *more]) == 0
+    assert len(ran) == 2 and "--quick" in ran[0] and "--attempt-decode" in ran[0] and "--quick" not in ran[1]
+    got = {p.parent.relative_to(tmp_path / "out").as_posix(): json.loads(p.read_text()) for p in (tmp_path / "out").rglob("run.json")}
+    assert {k: v["mode"] for k, v in got.items()} == {"oracle/truth/1000/a": "quick", "oracle/truth_default/1000/a": "default"} and all(v["cases"] == ["a"] for v in got.values())
+    assert [R.mode_of(x) for x in ({}, {"options": []}, {"options": ["--thorough"]})] == ["quick", "quick", "default"]
+
+
+def test_a_run_cut_off_after_the_command_wrote_its_own_file_is_done_again(tmp_path, monkeypatch):
+    out = tmp_path / "out" / "s" / "truth" / "1" / "a"
+    out.mkdir(parents=True)
+    (out / "run.json").write_text(json.dumps({"tool": "nacw classify"}))
+    monkeypatch.setattr(R, "prepare", lambda *a: (_ for _ in ()).throw(RuntimeError("runs")))
+    with pytest.raises(RuntimeError, match="runs"):
+        R.run_locked([SimpleNamespace(truth=[], name="a")], tmp_path, "truth", True, "s/truth/1/a", "quick")

@@ -47,7 +47,7 @@ def load_capture(spec: str) -> tuple[str, dict]:
 
 
 def file_mode(stem: str, cap: dict, lib: dict) -> dict:
-    """The file pipeline (nacw classify --attempt-decode) on one capture: rows and seconds of stage 1 and stages 2 / 3."""
+    """The file pipeline in quick mode (nacw classify --quick --attempt-decode) on one capture: rows and seconds of stage 1 and stages 2 / 3."""
     t0 = time.time()
     tracks, rows, sdws, band = cascade.run_capture(stem, cap, lib, 0.10, True, 600, True, True, 400)
     s1 = sum(float(s.get("seconds") or 0.0) for s in sdws.values())

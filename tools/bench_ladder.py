@@ -5,7 +5,7 @@ same runs the real-capture tests make, with every pinned row checked while it me
     python tools/bench_ladder.py [--captures fm cell700 ...] [--engines batch-numpy batch-cupy legacy] [--slow]
            [--out bench.md] [--json bench.json] [--profile <dir>]
 
-Each run is `nacw classify <OTA capture> --masks M12S --no-write --attempt-decode --quiet --measure <engine>` (as
+Each run is `nacw classify --quick <OTA capture> --masks M12S --no-write --attempt-decode --quiet --measure <engine>` (as
 tests/test_real_captures.py runs it; NACW_BACKEND set per engine), with timers around
 
     measure    stage1_lut.measure_all (the stage-1 measurement of every track)
@@ -217,7 +217,7 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
             t0 = time.perf_counter()
             if prof is not None:
                 prof.enable()
-            rc = cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
+            rc = cli.main(["classify", "--quick", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
                            "--report-dir", str(report), "--measure", measure, "--stages", stages]
                           + (["--ladder", ladder] if ladder else []))
             if prof is not None:
@@ -236,7 +236,7 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
     fb = mb.fallback_count() if measure == "batch" else 0
     sfb = stage_engine.fallback_count()                     # stage-2/3 calls that failed (phase 8P); must be 0 on the device
     stage_rows = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
-    return {"capture": capture, "engine": engine, "total_s": round(total, 2), "measure_s": round(phases["measure_s"], 2),
+    return {"capture": capture, "mode": "quick", "engine": engine, "total_s": round(total, 2), "measure_s": round(phases["measure_s"], 2),
             "ladder_s": round(phases["ladder_s"], 2), "boxes_s": round(phases["boxes_s"], 2),
             "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2),
             "pinned_ok": not diffs and fb == 0 and (sfb == 0 or stages == "host"), "diffs": diffs[:50], "n_diffs": len(diffs),
@@ -249,7 +249,7 @@ def table(results: list[dict]) -> str:
     engines = list(dict.fromkeys(r["engine"] for r in results))
     caps = list(dict.fromkeys(r["capture"] for r in results))
     by = {(r["capture"], r["engine"]): r for r in results}
-    L = ["## Per capture (seconds: measurement / ladder / box labels / whole run; pinned rows reproduced?)", "",
+    L = ["## Per capture, quick mode (seconds: measurement / ladder / box labels / whole run; pinned rows reproduced?)", "",
          "| capture | " + " | ".join(engines) + " |", "|---|" + "---|" * len(engines)]
     for c in caps:
         cells = []

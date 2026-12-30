@@ -15,10 +15,10 @@ detector boxes that are clearly too wide for it. Schema version 1.2.0 (1.1.0 had
 | `nacw classify <input>` | one complete `<recording>.sigmf-meta` per recording into `<report folder>/annotated/` (`--out-dir` names another folder). **The input is never changed.** The samples are not copied: the file has the recording's name, so it can be put beside the `.sigmf-data` as it is |
 | `... --in-place` | into the input. Annotated SigMF: its annotations. Snippet folder: every snippet's annotations and the label column of `manifest.csv`; the added regions have no snippet and are left out, with a note. Masks: one annotation per box into the recording's own `.sigmf-meta` |
 | `... --no-write` | reports only |
-| `... --thorough` | no clock: every built waveform that could be in a box is asked, on every channel of it the box touches (below); on the stored looks 1.0 to 2.1 times as long as the default |
-| `... --thorough --time-budget 600` | the same, but no further question once 600 s have gone into a recording; what was left unasked is listed |
+| `... --quick --attempt-decode` | the first answers only: no waveform beyond those the look-up proposes for a box and the emitter search (below). Without `--attempt-decode` the look-up alone |
+| `... --time-budget 600` | no further question once 600 s have gone into a recording; what was left unasked is listed |
 | `... --no-added-regions` | no regions for emitters and `--split-wide` children |
-| `... --no-tighten` | the detector's boxes as they came: the file of schema 1.1.0, to the byte |
+| `... --no-tighten` | the detector's boxes as they came, a file of schema 1.1.0 |
 | `... --tighten-level verified` | a box also gives way to an emission that was verified, not only to a confirmed one (below) |
 | `nacw lookup <input>` | in place, as before (`--no-write`: not) |
 | `nacw argus-follow <folder>` | `labels/<file>.sigmf-meta`, beside the reports |
@@ -90,7 +90,7 @@ that is absent has nothing to say.
 | `nacw:also` | other waveforms at verified or above in the region (live: labels) |
 | `nacw:contains` | waveforms whose events, or whose stations and channels, lie in the region and do not fill it: `waveform`, `level`, `events` (live, and in file mode for emitters: how many stations or channels) |
 | `nacw:evidence` | one line for a reader |
-| `nacw:box` | `box` (number within the track), `how` (free text behind the basis), `own_events`, `evidence`, `also` with levels; with `--thorough` also `attempts` and `unasked` (below) |
+| `nacw:box` | `box` (number within the track), `how` (free text behind the basis), `own_events`, `evidence`, `also` with levels; unless `--quick` also `attempts` and `unasked` (below) |
 | `nacw:track` | the row of the track (the boxes grouped by frequency): its number, label, level and evidence. Not the box's label |
 | `nacw:emitters` | emitters whose channel overlaps the box: `waveform`, `label`, `level`, `f_lo`, `f_hi`. Each has a region of its own with the same edges |
 | `nacw:emitter` | on an `emitter_search` region: `part` (row of `lut_emitters.csv`), `fc_hz`, `found_by`, `channels_tried` |
@@ -354,15 +354,15 @@ An added region (a station found under a box that covers several):
  "nacw:emitter": {"part": "E4", "fc_hz": 100700000.0, "found_by": "search", "channels_tried": 12}}
 ```
 
-## Thorough mode
+## What was asked
 
-`nacw classify --thorough` asks, after everything the default does, every built waveform a box could be. A box that something confirmed fits is asked no further. Each box then says what was asked
+After the look-up, the waveforms it proposes and the search for stations, cells and channels, `nacw classify` asks every built waveform a box could be. A box that something confirmed fits is asked no further. Each box then says what was asked
 (`nacw:box`: `attempts`, `unasked`; the same columns in `lut_boxes.csv`):
 
 | in `attempts` | means |
 |---|---|
 | `confirmed`, `verified` | the box's own samples hold it at this level: it is the box's label, or is listed in `also` or `contains` |
-| `refused` | searched for on every one of its channels the box touches, over the whole recording, and not found in the box |
+| `refused` | searched for on every one of its channels the box touches, over the whole recording, and not found in the box (a DJI downlink, 9 to 18 MHz wide: in four pieces of 50 ms spread over it, and where one of them answers over the whole) |
 | `absent` | no piece of the box is as wide as this waveform, so there was no channel to search |
 
 `unasked` lists what was not asked, or not on every channel:
@@ -378,3 +378,8 @@ waveform is `refused`, it was looked for and not found.
 
 `run.json` beside the report files has, per recording, the channels asked by waveform, what was found, the seconds each took, what was left unasked and what the bands above kept from being asked (`band_limited`). A verified or confirmed find of this mode has paid for every
 question asked of its box: all of them together add at most 1 in 10,000 to a box's chance of a false name.
+
+**Quick mode.** `nacw classify --quick --attempt-decode` stops before that: it is what the command did until 2026-12-29. Its labels are sound in the same way (the same bounds and checks), there are fewer of them, and a box left open
+means only that the first questions found nothing: `attempts` and `unasked` are not there, and there is no `run.json`. `nacw:run` says which it was: `options.mode` is `thorough` or `quick`, as is `mode` in `lut_summary.json` and `run.json`.
+Files written before that date have no `mode`; they are quick unless their options hold `thorough: true`. Options of one mode are errors in the other: `--max-tracks`, `--max-decode-tracks`, `--band-evidence` and `--first-part-only` need `--quick`,
+`--time-budget` does without it. `--attempt-decode` and `--thorough` may be given in the default and change nothing.

@@ -14,7 +14,7 @@ What `look` does:
   2. captures 0.3 to 1 s at a real rate of the radio, 50 MSps or more unless asked otherwise, centred so that the target
      lies at random in the usable 80 % of the band (every third draw near its edge), not on the centre;
   3. runs the detector on every frame (tools/detect_look.py);
-  4. runs `nacw classify`, and `nacw live` with --live;
+  4. runs `nacw classify` (every possibility; --quick for the first answers), and `nacw live` with --live;
   5. scores the labels against the truth table (tools/wideband_scorecard.py): it was made on this bench's site;
   6. draws the stage figure (tools/plot_spectrograms.py --box-levels).
 Everything goes to ~/NACW-live/<date>_<name>/: the recording in the collector's SigMF layout
@@ -209,7 +209,7 @@ def mark(meta: Path, serial: str, deaf: bool) -> None:
     meta.write_text(json.dumps(m, indent=2))
 
 
-def process(meta: Path, folder: Path, site: str, device: str, measure: str, stages: str, live: bool, figure: bool) -> dict:
+def process(meta: Path, folder: Path, site: str, device: str, measure: str, stages: str, live: bool, figure: bool, quick: bool = False) -> dict:
     """Steps 3 to 6 on a recording: masks, report, score, figure."""
     from nacw import cli
     from nacw.core import stage_engine
@@ -220,12 +220,12 @@ def process(meta: Path, folder: Path, site: str, device: str, measure: str, stag
     det = detect_look.detect(meta, device)
     rep = folder / "report"
     stage_engine.reset_fallbacks()
-    cli.main(["classify", str(meta.parent), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(rep),
+    cli.main(["classify", str(meta.parent), "--masks", "M12S", "--no-write", *(["--quick", "--attempt-decode"] if quick else []), "--quiet", "--report-dir", str(rep),
               "--measure", measure, "--stages", stages])
     for p in rep.glob("sdw_*.json"):
         p.unlink()
     s = score_look(rep, read(TRUTH), site, rate, fc)
-    res = {"rate": rate, "fc": fc, "detector": det, "stage_fallbacks": stage_engine.fallback_count(), "boxes": s["boxes"], "box_levels": s["box_levels"],
+    res = {"mode": "quick" if quick else "thorough", "rate": rate, "fc": fc, "detector": det, "stage_fallbacks": stage_engine.fallback_count(), "boxes": s["boxes"], "box_levels": s["box_levels"],
            "tracks": s["tracks"], "tracks_unlabelled": s["tracks_open"], "emitters": [{k: e[k] for k in ("waveform", "fc_hz", "level")} for e in s["emitters"]],
            "services": [{k: e[k] for k in ("waveform", "fc_hz", "boxes", "guess", "verified", "confirmed")} for e in s["services"]],
            "not_in_truth": [{k: u[k] for k in ("f_lo_hz", "f_hi_hz", "label", "level")} for u in s["unexpected"]]}
@@ -277,7 +277,7 @@ def one(a, target: float, name: str, fc: float | None, rate: float | None, k: in
     meta = capture(a.radio, port, fc, rate, seconds, a.gain or RADIOS[a.radio]["gain"], folder, "deaf port, chain check" if not scan["hears"] else "live look")
     mark(meta, st["serial"], not scan["hears"])
     res = {"radio": a.radio, "port": list(port), "scan": scan, "deaf": not scan["hears"], "target_hz": target, "offset": round((target - fc) / rate, 3),
-           "recording": str(meta), **process(meta, folder, a.site, a.device, a.measure, a.stages, a.live, not a.no_figure)}
+           "recording": str(meta), **process(meta, folder, a.site, a.device, a.measure, a.stages, a.live, not a.no_figure, a.quick)}
     if a.discard:
         shutil.rmtree(meta.parent)
         res["recording"] = "deleted"
@@ -337,6 +337,7 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-deaf", action="store_true")
     ap.add_argument("--live", action="store_true", help="also replay the look through the live loop")
     ap.add_argument("--no-figure", action="store_true")
+    ap.add_argument("--quick", action="store_true", help="nacw classify --quick: the first answers instead of every possibility")
     ap.add_argument("--discard", action="store_true", help="delete the IQ once the look is scored")
     ap.add_argument("--device", default="cpu", help="detector: cpu or cuda")
     ap.add_argument("--measure", default="batch")
@@ -344,7 +345,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.command == "replay":
         meta = next(p for p in Path(a.folder).expanduser().glob("*.sigmf-meta"))
-        res = process(meta, meta.parent.parent, a.site, a.device, a.measure, a.stages, a.live, not a.no_figure)
+        res = process(meta, meta.parent.parent, a.site, a.device, a.measure, a.stages, a.live, not a.no_figure, a.quick)
         res["deaf"] = bool(json.loads(meta.read_text())["global"].get("argus:deaf_port"))
         (meta.parent.parent / "look.json").write_text(json.dumps(res, indent=1))
         print(summary(res))

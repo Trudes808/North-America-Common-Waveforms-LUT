@@ -1,4 +1,4 @@
-"""What was asked of a recording (phase 23E): every search of a waveform on a channel, noted where it is made, while a `Notes` is in use (file mode's `--thorough`).
+"""What was asked of a recording (phase 23E): every search of a waveform on a channel, noted where it is made, while a `Notes` is in use (file mode without `--quick`).
 
 The ladder, the emitter search and the comb (pipeline.thorough) all search channels of the recording. A channel one of them searched is not searched again by the next, and every box says at the
 end what was asked at its place. Without a `Notes` in use `note` does nothing."""
