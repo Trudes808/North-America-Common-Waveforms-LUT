@@ -588,7 +588,7 @@ snippets it is done where a block was delivered whole for a quarter of the secon
 | 2. Three real stages for what exists | The twelve decoders split into verifier + demodulator on the engines; integrity bits and payload state; LTE MIB, DMR slot type, UAT Reed-Solomon so they can confirm; library migrated to one record per file | round trips, negative sets, real captures (RDS, BLE, LTE, P25, DMR, FLEX decodes still found) | done |
 | 3. Build-out | The US map, in priority order, engine by engine (section 5) | definition of done per waveform | 99 waveform ids have all three stages ([`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md)); proof on the air is owed for many of them (section 5) |
 | 4. ARGUS in-graph | Bridge operator, tracker with emitter memory, time budget, output message, dashboard class markers | live on the X410 at 491.52 MSps without lowering the detector's packet rate | the live loop and the plug-in run on recordings and on snippets; the C++ operator is not compiled, and nothing has run live in the graph ([`ARGUS_BRIDGE.md`](ARGUS_BRIDGE.md)) |
-| 5. Truth and scale | Truth-by-decode datasets, false-positive audits on long recordings, per-site evaluations (indoor, rooftop, coast) | precision measured against decoded truth, not band plausibility | an audit of false positives (phase 16F) and the drone recordings of wave 3J; the truth run on labelled data sets is not in this tree |
+| 5. Truth and scale | Truth-by-decode datasets, false-positive audits on long recordings, per-site evaluations (indoor, rooftop, coast) | precision measured against decoded truth, not band plausibility | an audit of false positives (phase 16F), the drone recordings of wave 3J, and the truth run: nine open data sets as standing test sets, scored against their own labels ([report](dev/reports/2026-12-28_truth_run_on_integration.md)); what it found wrong is being repaired |
 
 ## 5. Build order
 
@@ -668,7 +668,7 @@ From the "owed" and "not done" sections of the reports; the report has the detai
   the record of `sensor_telemetry_433` is still called `ISM_433MHz_remote`; at 900 MHz the guess `~ExpressLRS` beside a verified LoRa label is not said.
 - **Not built within what is built**, by report: the 80 ksym/s mode of LRPT; Iridium uplinks and wideband carriers; SBAS messages; LDPC and 8 MHz of HaLow; 10 MHz LAA carriers on their raster; two-copy sensor formats; other sondes (iMet-54, M10 / M20);
   EDACS at 4800 bit/s; OcuSync downlinks other than 20 MHz; LE Coded connections; ANT.
-- **Not in this tree**: Orbcomm (`burst-orbcomm`); the truth run on labelled open data sets as standing test sets, and the repairs of what it showed; the thorough mode of file mode. Each is on a branch of its own and is reviewed next.
+- **Not in this tree**: Orbcomm (`burst-orbcomm`); the thorough mode of file mode; the repairs of what the truth run showed (an RFID reader verified on meter bursts with the detector's boxes, LTE bursts of 20 ms dropped after they verified, wrong best guesses of a new 5 GHz record, LoRa off the LoRaWAN raster not asked for, a signal on the tuned frequency called the receiver's leakage). Each is on a branch of its own and is reviewed next.
 
 ## 6. How it is tested
 
@@ -682,6 +682,12 @@ From the "owed" and "not done" sections of the reports; the report has the detai
 - **Golden vectors** from the standards and from independent implementations.
 - **Truth by decode.** A confirmed decode is ground truth for stage 1 and stage 2 on the same emission:
   real captures score the earlier stages without hand labels.
+- **The truth run (phase 22T).** `tools/truth_run.py` runs file mode over labelled recordings made by others (a composed 200 MHz scene, LTE, Wi-Fi, LoRa, a 900 MHz field set) and scores
+  it: how often hard and soft labels are right, how many known waveforms are found, how many signals without an id stay unnamed, how the stated bounds and confidences hold, how the boxes
+  fit. What each class should get is written down before the runs (`docs/dev/truth_expectations.md`, `tools/truth_expect.py`). To repeat it after a package: `tools/truth_run_all.sh <work
+  folder>`, then `python -m tools.truth_run score --work <work> --out <out>` and `tables --out <out>`; figures with `tools/truth_figures.py`. The sets are instruments: nothing is tuned on them.
+  Since 2026-12-28 it is a standing test: `tools/truth_score.py compare` holds a run against `tests/data/truth_floor.csv`, `tests/test_truth_sets.py` runs a small part (`-m data`), and DroneDetect V2, RFChallenge and WiSig are in it
+  (`docs/dev/reports/2026-12-28_truth_run_on_integration.md`).
 - **Both backends.** Each test runs on NumPy; GPU tests assert the same results on CuPy.
 - **Benchmarks.** Samples per second per stage and per waveform on the GB10, as a regression gate.
 
