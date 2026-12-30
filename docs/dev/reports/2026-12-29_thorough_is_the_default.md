@@ -26,7 +26,14 @@ they say `thorough: true`. `cascade.run_capture(thorough=None)` is quick mode fo
 
 **`--quick` is the former default.** New tree with `--quick` against `6985676` without it, every output file, byte for byte but for run times, commit, date, folder names and `mode`:
 
-@EQUAL@
+| run | files | different |
+|---|---|---|
+| five synthetic captures: `--attempt-decode`, written | 14 | 0 |
+| the same: no option (the look-up alone) | 14 | 0 |
+| `--split-wide`; `--band-evidence --no-write`; `--max-tracks 3 --max-decode-tracks 1`; `--first-part-only --no-emitters --no-artefacts --no-box-estimates`; `--no-tighten --no-added-regions --no-measure`, each with `--attempt-decode` | 14, 9, 14, 14, 13 | 0 |
+| `--in-place` on copies: the report, the input files | 9, 10 | 0 |
+| four stored looks (900-930, 88-108, 850-900, 2419-2431 MHz), detector's masks, written | 26 | 0 |
+| sixty synthetic captures (chunks 0, 7 and 14 of the set), `--attempt-decode --no-write` | 75 | @E14@ |
 
 ## 2. Everything that calls the command
 
@@ -74,8 +81,8 @@ file mode's, every channel both ways, on DroneDetect_V2 (one file of 2 s from ea
 | `dji_ocusync_link` | 1,198 | 128 | **0** | 22 / 22 |
 | `dji_lightbridge_link` | 250 | 11 | **0** | 11 / 11 |
 
-17 channels answer in a piece and do not verify over the whole. 0 of 128 says that less than about 2 % (95 %) of finds would be lost on signals like these, which are on for much of the file. A link that sends for a few milliseconds in a long recording can fall between the pieces, in `--quick` and now in the default;
-the box it is in still gets the box's own waveforms asked, but not this one. On the 200 MSps look this was 878 of the comb's 1,871 s on NumPy, for nothing. `attempts` says `refused` of such a channel; `ANNOTATIONS.md` says what that rests on.
+17 channels answer in a piece and do not verify over the whole. 0 of 128 says that less than about 2 % (95 %) of finds would be lost on signals like these, which are on for much of the file. A link that sends for a few milliseconds in a long recording can fall between the pieces, in `--quick` and now in the default.
+On the 200 MSps look this was 878 of the comb's 1,871 s on NumPy, for nothing. `attempts` says `refused` of such a channel; `ANNOTATIONS.md` says what that rests on.
 
 ## 6. Not done, not known
 
