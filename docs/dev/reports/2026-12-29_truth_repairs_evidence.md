@@ -21,12 +21,18 @@ Branch `integ-truthfix-v-2026-12-29`, from `integ-truth-2026-12-28` `303e502`. N
 | carrier | on without a break for up to 0.39 s, on 902.75 + 0.5 k MHz, then on another such channel | bursts of 6 to 45 ms (the library's meter ids) |
 | commands (delimiter, Tari, RTcal, symbols of two lengths) | 1,595, **every one a command of the standard by code and length**; none is left over | none |
 | symbol lengths | Tari 19.5 to 21 us, RTcal 2.92 to 3.04 Tari, TRcal 1.41 to 1.44 RTcal, the same in all seven pieces | - |
-| Queries | 83, and the CRC-5 holds in **83 of 83**; one content a piece | - |
+| Queries | 83, and the CRC-5 holds in **83 of 83**. Only two contents in all, one a piece: as chance goes that is two checks of 5 bits, 10^-3, not 83 | - |
 | QueryRep and QueryAdjust | 1,423 on channels where a Query was read, and **1,423 name the session that Query opened** (two bits; by chance a quarter would) | - |
 | order | an inventory round every 36 ms: a Query, 11 QueryReps, 5 QueryAdjusts | - |
 
 The verifier rests on one Query and its check: 10^-6.0 a box (10^-5.1 for one). That is a bound on one box. The structure around it is what settles that the name is right: short commands have no check, and the verifier does not count them, but 1,595 of 1,595 cannot be chance.
 So the brief's second outcome: **the verifier stays as it is.** Asked by itself on the 32 boxes, with a cut made here that is not the pipeline's, 26 verify; in the other 6 the Query is not found in that cut.
+
+**The 32 boxes themselves**: every one lies on the raster (centre within 40 kHz of 902.75 + 0.5 k MHz, where boxes are drawn in steps of 30 kHz), 31 of 32 lie whole inside one unbroken stay of the carrier (stays of 61 to 389 ms), and in 26 my search finds a passing Query inside the box, 26 as with the verifier alone. The other 6
+rest on the pipeline's own cut, which is not repeated here.
+
+**A second analysis, made independently the same day** (`docs/dev/reports/2026-12-29_unnamed_signals_review.md`, branch `unnamed-review-2026-12-29`, own code, the first 4 s of each recording; here the middle second) agrees: 247 of 248 Queries pass, two contents, 31 channels of the same raster, stays up to 388 ms, a delimiter of 12.5 us (here 13.0, the
+notch at half height). It finds passing Queries in five of nine recordings, here in seven of nine pieces: other seconds were read, and it asks for no more than the envelope's edges. One Query of its 248 fails; none of the 83 here, where a command counts only when every symbol and notch fits.
 
 *Why the truth run called it false*: the set's metadata names the meters only, and the detector's boxes on the reader had no true emission. `tools/truth_score.py`, `KNOWN`, now says so. The floor's count stays (32 names are still not in the truth file).
 
