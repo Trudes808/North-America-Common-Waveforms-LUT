@@ -340,3 +340,28 @@ Not run: `tests/test_real_captures.py`, `tests/test_wideband_looks.py`, the synt
 **Owed on the device**, `<scratchpad>/thorough2/gpu_owed.sh`: the tests of the changed parts; the sixteen looks, default and with the option, against each other and against the NumPy runs; two rounds of the scenes of section 4; forty captures in one folder before and after the step of section 7.
 
 **Limits passed.** None of the memory limits for the audit and the looks except once: the default at 2387-2487 MHz reached 8.2 GB beside another run, was stopped, and ran again alone. The "before" runs of section 7 took 26.8 and 21.3 GB, alone, as allowed. For some minutes three small processes ran at once.
+
+## Reviewer's section (2026-12-29): read, and run on the device
+
+**Read.** `nacw/pipeline/limits.py` and every caller: `thorough.Plan.asks`, `_allowed`, `_energy`, `own_time`, `emitters.find_rare`, and the caps on tracks in `cascade.run_capture`, `climb` and `later_windows`. The table is read before an ask is planned in each of them; where a channel's place would have to be found in the samples, the box counts as one ask and the samples of that band are not read. The default's own search in 3450-3550 MHz is not under the table and is unchanged, as section 8 says. `cascade.let_go` and its call in `nacw/cli.py`; `nacw/pipeline/asks.py` (nothing is noted unless a `Notes` is in use, so the default pays nothing). Nothing found against it.
+
+**On the device** (`<scratchpad>/thorough2/gpu_owed.sh`, and the reviewer's suites on the branch with `main` merged, `6985676`):
+
+| run | result |
+|---|---|
+| tests of the changed parts | 381 passed |
+| 16 stored looks, default against `--thorough` | verified 1,439 to 1,519 boxes, confirmed 2,969 to 3,261, open 3,483 to 3,375; 252 best guesses and 26 open boxes confirmed, 65 and 29 verified; no level falls |
+| the same looks, `--thorough` on NumPy against the device | no box differs |
+| **the default on the device against the reviewer's runs of the tree before this branch** | **16 looks, 21,923 boxes, all equal** in label, level, waveform, basis and bound |
+| seconds on the device, the 16 looks | 368 to 485 (+32 %); the 200 MSps look at 2.4 GHz 116 to 145 (on NumPy 1,886 to 4,074) |
+| false names: scenes of signals that come back and of other signals, own and wide boxes | 0 verified, 0 confirmed in 4 x 276 boxes, default and `--thorough` |
+| 3400-3600 MHz look, whole runs, label and level columns | 625 boxes equal with and without the option; 6 asks of `nr_fr1_dl` dropped by the table |
+| a folder of forty captures, peak memory on the device | 6.2 GB to 2.9 GB; every file equal but for the library's folder in `lut_summary.json` (the two trees lie in different folders) |
+| plug-in, annotations, tight boxes | 218 passed |
+| recorded captures | 13 passed |
+| synthetic set, 300 captures in one folder | 1 passed: the pins of the default hold on all 300 |
+| fast suite | 7,113 passed, 14 skipped |
+
+**What the device changes in section 6, and the decision.** The time against the option was measured on NumPy, where the 200 MSps look took more than twice as long. On the device the option costs a third more over the 16 looks and a quarter more at 2.4 GHz, for 18 to 24 % more confirmed boxes at 2.4 GHz, one box more elsewhere and nothing lost. On these numbers the owner decided (2026-12-29): the thorough mode becomes the default of `nacw classify`, and a flag runs the quick mode that is the default in this tree. That change is a package of its own (`thorough-default-2026-12-29`); in this merge `--thorough` is still an option.
+
+**Owed.** The truth sets with the option (the truth run's next step). `dji_ocusync_link` asked whole only where a short piece shows something: not decided; it is half of the comb's time at 200 MSps. The 8 boxes that fell from confirmed to verified against the earlier package were not traced.
