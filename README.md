@@ -41,8 +41,9 @@ venues, tower sites) and everything that arrives from space. Canada and Mexico, 
 
 ## Two modes
 
-- **File** (`nacw classify`): every detection of a recording is taken through the stages, without a time budget;
-  each box, and each emitter found under one, gets a label of its own in the SigMF metadata.
+- **File** (`nacw classify`): every detection of a recording is taken through the stages, without a time budget, and every waveform the library knows
+  that a box could be is asked before the box is left open; each box, and each emitter found under one, gets a label of its own in the SigMF metadata.
+  `--quick` stops at the first answers.
 - **Live** (`nacw live` replays recordings through the same loop; behind ARGUS: [`docs/ARGUS_BRIDGE.md`](docs/ARGUS_BRIDGE.md)): channels are labelled, not packets. A ledger
   keeps what was found on each channel, and work inside a time budget goes to what it cannot explain yet.
 
@@ -86,10 +87,12 @@ The recording needs detections: annotations with frequency edges in its `.sigmf-
 no detector of its own.
 
 ```bash
-.venv/bin/nacw classify my_look.sigmf-meta --attempt-decode --report-dir out    # stages 1 to 3 on every detection
+.venv/bin/nacw classify my_look.sigmf-meta --report-dir out                     # every detection, every possibility; out/run.json says what was asked
 ls out/annotated/                                                               # my_look.sigmf-meta: the labels, one annotation per detection or emission
 .venv/bin/nacw check-annotations out/annotated                                  # keeps to the schema? how many unknown, soft, hard?
 ```
+
+@TIME@
 
 The input is not changed. Put `out/annotated/my_look.sigmf-meta` beside the samples under the recording's name to open both in a SigMF viewer, or use `--in-place`
 to have the labels written into the input. In each annotation `core:label` is the name, `nacw:label_type` says `unknown`, `soft` or `hard`, `nacw:basis` where the label comes

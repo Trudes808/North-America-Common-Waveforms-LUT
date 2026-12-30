@@ -476,10 +476,10 @@ host, where a batch costs less than the GPU's launches).
 
 **File: label every detection.** On a recording there is no time budget. Every detection is taken through
 the stages on its own bursts, and the ledger only shares work, it never skips a detection. Since phase 5F
-`nacw classify` does this: each stage searches a channel of the recording once and lists what it found as
+`nacw classify` does this (what goes on after these steps, and `--quick`, which stops here: "Every possibility" below): each stage searches a channel of the recording once and lists what it found as
 events in time and frequency, and a track is labelled only from the events inside its own detector regions
 (`nacw/pipeline/attribution.py`); what its band holds elsewhere is reported next to it (`in_band`), and a track
-that is on for most of the recording owns its whole band. `--band-evidence` restores the old behaviour.
+that is on for most of the recording owns its whole band. `--quick --band-evidence` restores the old behaviour.
 Since phase 6B every detector box has a label and a level of its own (`nacw/pipeline/boxes.py`, `lut_boxes.csv`, and
 each region's SigMF annotation): the events inside that box, from any search of the recording, bounded with the whole
 search's penalty; Bluetooth BR/EDR and LE data re-score a lone packet against the piconets and links confirmed elsewhere
@@ -511,7 +511,7 @@ inside it. The live loop asks the same question in its own way (`live_emitters.p
 491.52 MSps. `nacw/pipeline/windows.py` cuts the rest into windows of whole detector frames, one in memory at a time; each is a short
 recording of its own for stages 1 to 3, and what they find goes back to the recording's time and into the one result pool the boxes are
 labelled from. K windows are K searches: every bound gains log10 K and every count of integrity bits loses log2 K, the first window
-included. A recording that fits one pass is untouched; `--first-part-only` restores the old behaviour.
+included. A recording that fits one pass is untouched; `--quick --first-part-only` restores the old behaviour.
 
 **A box can be no transmission at all (phases 11A, 12G).** Of the open detections of the wide looks, 72 % lie on steady unmodulated lines.
 `nacw/pipeline/artefacts.py` finds them in the averaged spectrum and keeps two things apart. *The receiver's own* (`how = receiver artefact`): the
@@ -570,13 +570,14 @@ in a box is clearly smaller than the box, the output has the emission's own star
 before and do not change; `lut_boxes.csv` stays the detector's. File mode writes this by default (`--no-tighten`, `--tighten-level`), the live labels carry it as `children`. `--split-wide`, which cuts a wide box
 where its spectrum has valleys, stays for what no waveform was found in ([`ANNOTATIONS.md`](ANNOTATIONS.md), "Tight boxes").
 
-**Without a clock: `--thorough` (phase 23E, `nacw/pipeline/thorough.py`).** After the ladder and the emitter search the comb asks every built waveform on every channel an open box touches, each channel once over the whole recording. A
+**Every possibility (phase 23E, `nacw/pipeline/thorough.py`; what `nacw classify` does since 2026-12-29, the owner's decision; until then the option `--thorough`, which is still accepted).** After the ladder and the emitter search the comb asks every built waveform on every channel an open box touches, each channel once over the whole recording. A
 waveform's channels follow from what its verifier declares: its centre rule, its own channel plan (which counts wherever it holds the box, also where the band's record does not list the waveform: 802.11ax at 2.4 GHz), else the
 pieces of the box that are as wide as it is. Cells and stations that send in bursts are asked on the box's own time and count only when the same channel is empty beside the box. Every box lists what was asked and refused
-([`ANNOTATIONS.md`](ANNOTATIONS.md), "Thorough mode"). W waveforms on c channels of a box are paid for as W x c looks.
-The bands this mode keeps out of are a table of their own (`nacw/pipeline/limits.py`), read before an ask is planned, whatever a record or a verifier says: nothing in 225-400 and 1215-1400 MHz, nothing beyond the default's search for the 5G block in
+([`ANNOTATIONS.md`](ANNOTATIONS.md), "What was asked"). W waveforms on c channels of a box are paid for as W x c looks.
+The bands this mode keeps out of are a table of their own (`nacw/pipeline/limits.py`), read before an ask is planned, whatever a record or a verifier says: nothing in 225-400 and 1215-1400 MHz, nothing beyond quick mode's search for the 5G block in
 3450-3550 MHz, and in 960-1215 MHz only DME pairs, the 1030 / 1090 MHz formats and UAT. An id that cannot reach verified by design (ExpressLRS) is not asked. State on the tree of 99 ids:
-[`dev/reports/2026-12-28_thorough_on_integration.md`](dev/reports/2026-12-28_thorough_on_integration.md).
+[`dev/reports/2026-12-28_thorough_on_integration.md`](dev/reports/2026-12-28_thorough_on_integration.md); as the default: [`dev/reports/2026-12-29_thorough_is_the_default.md`](dev/reports/2026-12-29_thorough_is_the_default.md).
+**`--quick`** is what the command did before: the ladder's four tries a box, the emitter search, at most 600 tracks measured and 400 decoded, nothing said of what was asked. The large pinned tables of the tests, the benchmarks and the floors of the truth run are of quick mode.
 
 **The floor of the gap noise does not depend on the order of work (phase 19M).** The noise that fills what no snippet covers has its floor fixed per frame on arrival, so another waveform's search cannot move it. Boxes parked at a best guess
 go to the entry of that record when it verifies in their band later, as if it had come first (`scheduler._take_parked`, `live_emitters._emit_resolve`). That a label
@@ -693,7 +694,7 @@ From the "owed" and "not done" sections of the reports; the report has the detai
 - **The truth run (phase 22T).** `tools/truth_run.py` runs file mode over labelled recordings made by others (a composed 200 MHz scene, LTE, Wi-Fi, LoRa, a 900 MHz field set) and scores
   it: how often hard and soft labels are right, how many known waveforms are found, how many signals without an id stay unnamed, how the stated bounds and confidences hold, how the boxes
   fit. What each class should get is written down before the runs (`docs/dev/truth_expectations.md`, `tools/truth_expect.py`). To repeat it after a package: `tools/truth_run_all.sh <work
-  folder>`, then `python -m tools.truth_run score --work <work> --out <out>` and `tables --out <out>`; figures with `tools/truth_figures.py`. The sets are instruments: nothing is tuned on them.
+  folder>` (quick mode, what the floors are of; `--mode default` runs the command as it is, beside it), then `python -m tools.truth_run score --work <work> --out <out>` and `tables --out <out>`; figures with `tools/truth_figures.py`. The sets are instruments: nothing is tuned on them.
   Since 2026-12-28 it is a standing test: `tools/truth_score.py compare` holds a run against `tests/data/truth_floor.csv`, `tests/test_truth_sets.py` runs a small part (`-m data`), and DroneDetect V2, RFChallenge and WiSig are in it
   (`docs/dev/reports/2026-12-28_truth_run_on_integration.md`).
 - **Both backends.** Each test runs on NumPy; GPU tests assert the same results on CuPy.
