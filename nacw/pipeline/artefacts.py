@@ -51,7 +51,7 @@ SSC_SPACING, SSC_WINDOW, SSC_MIN_LINES, SSC_FILL = (30.8e3, 35.0e3), 4e6, 12, 0.
 LINE_SHARE = 0.4
 CENTRE_SHARE = 0.05               # the leakage holds at least this much of a box about the tuned frequency, in the average or during the box (measured: 0.11 and
                                   # more on 161 recorded boxes; an emission tuned to, whose spectrum has a peak there too: 0.03 at most)
-CENTRE_ON_DB, CENTRE_LINE_ON_DB = 10.0, 20.0     # ... and a box whose power steps up by the first is a burst, by the second even where one line holds it (recorded leakage: 9.2 dB
+CENTRE_ON_DB, CENTRE_LINE_ON_DB = 10.0, 15.0     # ... and a box whose power steps up by the first is a burst, by the second even where one line holds it (recorded leakage: 9.2 dB
                                   # at most), but for one that begins the recording: a receiver settling (15 to 26 dB, 99 % one line)
 STEADY_ON_DB = 1.0                # a box with no more power than its band had just before and after holds no burst
 STEADY_SIGMA = 8.0                # ... nor does one whose step in power is within this many standard deviations of noise (the detector

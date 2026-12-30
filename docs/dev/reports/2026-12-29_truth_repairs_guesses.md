@@ -93,7 +93,7 @@ The rule named a narrow box on the tuned frequency with a steady line in the ave
 (0.022 to 0.029 of it here; NB-IoT 0.008 to 0.018), and a box that fills the recording has nothing before or after it, which was read as "no step in power".
 **Repair** (`pipeline/artefacts.py`, `explains`):
 - the line holds at least `CENTRE_SHARE` = 0.05 of the box, in the average or during the box (recorded leakage: 0.116 at least);
-- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst (recorded leakage: 9.2 dB at most), unless a line holds 0.4 of it; and by `CENTRE_LINE_ON_DB` = 20 dB even then, unless the box begins the recording. The four recorded boxes above 10 dB (15 to 26) begin at 0.0 s and are 95 to 99 % one
+- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst (recorded leakage: 9.2 dB at most), unless a line holds 0.4 of it; and by `CENTRE_LINE_ON_DB` = 15 dB even then, unless the box begins the recording. The four recorded boxes above 10 dB (15 to 26) begin at 0.0 s and are 95 to 99 % one
   line, the receiver settling: they keep the name. The scene at 5250 MHz had eight such boxes at each level, FM without speech and two pieces of BPSK and QPSK, 31 to 68 dB above the time around them;
 - a box without a time outside it is not taken for steady, neither here nor for the phase noise's skirt (the 802.15.4 emission).
 
@@ -106,7 +106,7 @@ Measured, x410 with true boxes, the 35 recordings of the classes at the tuned fr
 | 802.15.4 | 1 of 9 | **0** | `signal` |
 | LoRa | 0 of 8 | 0 | verified, 8 |
 
-@@DC14@@
+The composed scene, +14 dB, run whole on the repaired rule: 7 of its 8 boxes lost the name (6 FM bursts, 1 BPSK) and nothing else changed among 3,594; the eighth, a QPSK burst of 40 us, stood just under the 20 dB the limit was then; it is 15 dB now (this last box was not run again). At +24 dB the rule was asked by itself: none of the eight is explained any more.
 
 **The cost on recorded looks: none of the boxes that had the name lost it.** Of all stored looks of both radios that reach none of the three bands out of bounds, 21 have boxes so labelled (19 of the N320, 2 of the X410). Their 181 boxes were measured again with the old and the new rule: the old one names 155 today
 (the rest were stored by older code), the new one the same 155. The X410 gives one box only.
