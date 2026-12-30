@@ -204,6 +204,7 @@ order:
   - lora_us915
   - ism900_fhss_beacon_a          # added after the freeze (wave 3B round 3): tests/test_library.py ADDED_SINCE_FREEZE
   - zwave_908
+  - wifi_halow                    # added after the freeze (2026-12-27): tests/test_library.py ADDED_SINCE_FREEZE
 
   # ------------------------------------------------------------------ 2.4 GHz ISM --------------------
   - wifi_2g4
@@ -224,6 +225,7 @@ order:
   - l_band_radar
   - s_band_radar
   - sirius_xm
+  - sirius_xm_repeater
   - iridium
   - gps_l1
 
@@ -252,11 +254,16 @@ order:
   # ------------------------------------------------------------------ cellular -----------------------
   - wcs_2300
   - laa_5g
+  - cv2x_pc5                      # added after the freeze (burst of 2026-12-27)
+  - dsrc_80211p                   # burst of 2026-12-27 (tests/test_library.py ADDED_SINCE_FREEZE)
+  - public_safety_4940            # the same
+  - lte_laa_b46
 
   # ------------------------------------------------------------------ unlicensed ---------------------
   - ism_2g4_proprietary_gfsk
   - analog_video_fpv
   - drone_link_ofdm
+  - expresslrs_2g4
   - ism_remotes_300_400
 
   # ------------------------------------------------------------------ radar --------------------------
@@ -264,4 +271,6 @@ order:
 
   # ------------------------------------------------------------------ satellite ----------------------
   - inmarsat_l_band
+  - glonass_l1
+  - galileo_e1
   - globalstar_2480

@@ -3,6 +3,7 @@ searches of an LE-data channel find (nacw.pipeline.accumulate), and places 802.1
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from nacw.core.types import DemodResult, Emission, Level, VerifyResult
 from nacw.pipeline import accumulate, live_emitters
 from nacw.pipeline.replay import Play, replay
 from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+from tests._clock import Clock
 from tests.test_emitters import BIN, DUR, FRAME, FS, recording
 
 
@@ -109,6 +111,19 @@ def test_a_newcomer_on_a_held_channel_of_a_merged_box_is_found(tmp_path, library
     assert live.stats["emit_relisted"] == 1 and live.stats["spot_new"] == 0 and len(live.ledger) == 4
 
 
+@pytest.mark.parametrize("box,parts", [((156.50e6, 156.55e6), True), ((155.9e6, 157.1e6), True), ((155.9e6, 157.1e6), False)])
+def test_a_call_on_channel_70_is_waited_for(tmp_path, library, box, parts):
+    """Half a second of a call in two of a look covers nothing: a box over the channel, a second late here, asks for it once the call is over, whatever its width. Noise under the
+    box is searched every half second at most and named nothing."""
+    fc = 158.0e6
+    p = recording(tmp_path, "dsc", fc, [("vhf_dsc_ch70", 156.525e6, 16e3)] if parts else [], dur=2.4)
+    live = live_run(capture(p, fc, [(*box, 50)], dur=2.4), library, loops=1)
+    got = held(live, "vhf_dsc_ch70")
+    assert [(e.level, round(e.fc / 1e6, 2)) for e in got] == ([(Level.CONFIRMED, 156.53)] if parts else [])
+    s, = live._ebands["scene"].spots["vhf_dsc_ch70"]
+    assert abs(s.fc - 156.525e6) < 1 and 1 <= s.n <= 3
+
+
 @pytest.mark.parametrize("fc,box,parts", [(95.0e6, (93.5e6, 96.5e6), []), (853.0e6, (851.2e6, 854.8e6), []),
                                           (95.0e6, (93.5e6, 96.5e6), [("flat", 95.0e6, 2.4e6)]), (853.0e6, (851.5e6, 854.5e6), [("flat", 853.0e6, 2.4e6)]),
                                           (1952.5e6, (1949.5e6, 1955.5e6), [("flat", 1952.5e6, 4.5e6)])])
@@ -193,9 +208,9 @@ def test_a_named_channel_does_not_pay_for_the_search(tmp_path, library, monkeypa
     assert {e.attempts[0]["why"].split(",")[0] for e in held(paid, "fm_broadcast")} == {"channel inside boxes"}
 
 
-def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
+def test_no_debt_is_made_before_the_first_searches(tmp_path, library, monkeypatch):
     """The stations need a quarter second of signal; until then boxes that can only be described wait, so that the search starts
-    with its credit. A box under the search is `sighted` meanwhile."""
+    with its credit. A box under the search is `sighted` meanwhile. (The budget is as long as the stream: on a made-up clock, or a busy machine never gets to the description.)"""
     fc = 95.0e6
     p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
     live = LiveClassifier(library, config=LiveConfig(measure_engine="batch"))
@@ -208,6 +223,7 @@ def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
         states.extend(live._waits_for(e) for e in live.ledger.entries.values() if e.f_lo < 95e6 and e.state == "pending" and live.now < 0.2)
         return r
     live.step = watch
+    monkeypatch.setattr(time, "perf_counter", Clock(1e-3))
     replay(live, [Play("scene", cap, 6)], 1.0, warm_up=False)
     items = [(x["item"], x["entry"]) for x in live.trace]
     assert items.index(("emit", "fm_broadcast")) < [k for k, _ in items].index("describe")
@@ -272,3 +288,16 @@ def test_the_dc_test_ranks_an_lte_carrier_first():
     grid = np.arange(1951e6, 1961e6, 1e5)
     t = sp.dc_test(grid)
     assert set(np.round(grid[np.argsort(-t)[:2]] / 1e6, 1)) == {1953.5, 1957.0} and np.sort(t)[-3] < live_emitters.LTE_DIP_DB
+
+
+def test_a_busy_sidelink_channel_is_searched_under_its_boxes(tmp_path, library, monkeypatch):
+    """A box over a 10 MHz channel of the 5.9 GHz band and more: the channel is searched, the C-V2X control blocks confirm it once, on its own centre; noise under the same box names nothing."""
+    from tests import test_emitters as te
+    monkeypatch.setattr(te, "FS", 20e6)                        # (the channel is wider than this module's recordings)
+    monkeypatch.setitem(globals(), "FS", 20e6)
+    for parts, want in (([("cv2x_pc5", 5900e6, 9e6)], [5900.0]), ([], [])):
+        p = recording(tmp_path, f"its{len(parts)}", 5900e6, parts, snr_db=12.0)
+        live = live_run(capture(p, 5900e6, [(5895.2e6, 5904.8e6)]), library, loops=1)
+        es = held(live, "cv2x_pc5")
+        assert [round(e.fc / 1e6, 1) for e in es] == want and all(e.level == Level.CONFIRMED for e in es)
+        assert live._emit_wins["cv2x_pc5"] == [len(want), 1]                 # by the search of the one channel, not by the ladder on the box

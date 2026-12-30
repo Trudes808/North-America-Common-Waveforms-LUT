@@ -1,0 +1,29 @@
+id: expresslrs_2g4
+new: true
+label: ExpressLRS_2.4GHz
+name: "ExpressLRS radio control at 2.4 GHz (LoRa of 812.5 kHz, hopping over 80 channels)"
+service: unlicensed
+tier: B                           # a guess at most: a measured chirp of 812.5 kHz is asked for, and stage 2 cannot say whose LoRa packets they are
+
+freq_ranges_hz: [[2400.0e6, 2480.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 1.0e6, offset_hz: 2400.4e6}
+bandwidth_hz: {min: 0.7e6, nominal: 0.8125e6, max: 1.0e6}
+
+temporal: bursty
+burst_s: {min: 1.4e-3, max: 30.0e-3}
+iq_signature: chirp
+descriptor:
+  modulation: [css]
+  envelope: constant
+  chirp: [{bw_hz: 812.5e3, sf: [5, 6, 7, 8]}]
+  timing: {burst_s: {min: 1.4e-3, max: 20.0e-3}}
+requires: [raster, bandwidth, burst]
+requires_fields: [chirp]          # 1 MHz wide bursts are what everything in this band looks like: only a measured chirp names it
+waveforms: [expresslrs_2g4]
+synth_more: [{kind: transmitter, waveform: expresslrs_2g4}]
+
+sweep: {default: false}
+
+notes: "Wave 3J (2026-12-26). Seen on its test transmitter only; named as a best guess, never verified (2026-12-28)."
+source: "ExpressLRS firmware (GPL-3.0; read, not copied): src/src/common.cpp (LoRa 812.5 kHz SF5 to SF8 at 500, 333, 250, 150, 100 and 50 packets a second), src/lib/FHSS/FHSS.cpp (80 channels, 2400.4 to 2479.4 MHz, 2 or 4 packets a visit)"

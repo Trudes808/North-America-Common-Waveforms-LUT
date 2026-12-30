@@ -31,6 +31,8 @@ windows each): a cut full of foreign bursts (N up to 400 rows x 60 ms) is where 
 Events (phase 5F): one per packet whose check passes (16 bits, its sync term in log10_p and stats["check_tries"]), over
 its 96 / 128 bits on its own carrier; the meter id is a device address and is never an identity. search = the
 hypotheses tried ("tried") and the verifier's windows ("windows"); check_events: the joint form, weak below two.
+Copies (2026-12-27): a packet sent again with the same bits is one check, however often it comes (core.events.distinct over Event.group, the hash of its bits; "tried"
+counts each word once too): a meter that repeats one reading stays VERIFIED, a second meter or another reading confirms.
 Payload: SCM / SCM+ carry no encryption (readings in the clear). IDM / NetIDM (0x16A31C) are not decoded.
 Legacy defect fixed: the evidence looked a meter's type up by id only; it now uses (kind, id).
 """
@@ -42,6 +44,7 @@ import numpy as np
 
 from ...core.bits import bits_to_int
 from ...core.dsp import fsk_rows as fr
+from ...core.events import distinct
 from ...core.fec.crc import crc16_ccitt_false, crc16_poly
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import itron_ert as s2
@@ -95,6 +98,9 @@ def meter_summary(pkts: list[dict], limit: int = 3) -> str:
     return ", ".join(parts)
 
 
+UNCHECKED = 16                   # the first bits of a packet of either kind, the sync's, are not covered by its check: a wrong one there makes no other word (2026-12-28)
+
+
 def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """SCM / SCM+ packets at the verifier's hits (handoff) or after a fresh stage-2 front end + search. Every packet
     whose check passes is one event (16 bits with its hit's sync term, its span, its carrier at fc + the measured
@@ -111,7 +117,7 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         rows_bits = info["_bits"]
         n_win = int(info["n21"]) + int(info["n24"])
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    pkts, passed = [], []
+    pkts, passed, words, tried = [], [], [], set()          # words: the bits of the packets that passed; tried: every word its check was tried on
     for h in hits:
         b = np.asarray(rows_bits[h["row"]], dtype=np.uint8)
         if h["inv"]:
@@ -120,14 +126,19 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         if h["kind"] == "SCM":
             if p + s2.SCM_BITS > len(b):
                 continue
-            d.n_tried += 1
-            r = scm_parse(b[p: p + s2.SCM_BITS])
+            w = b[p: p + s2.SCM_BITS]
+            r = scm_parse(w)
         else:
             if p + s2.SCMPLUS_BITS > len(b):
                 continue
-            d.n_tried += CHECK_TRIES["SCM+"]
-            r = scmplus_parse(b[p: p + s2.SCMPLUS_BITS])
+            w = b[p: p + s2.SCMPLUS_BITS]
+            r = scmplus_parse(w)
+        word = w[UNCHECKED:].tobytes()
+        if (h["kind"], word) not in tried:
+            tried.add((h["kind"], word))
+            d.n_tried += CHECK_TRIES[h["kind"]]
         if r:
+            words.append(word)
             r["chip_rate_hz"] = h["chip_rate_hz"]
             r["inverted"] = h["inv"]
             pkts.append(r)
@@ -135,7 +146,9 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     n = len(pkts)
     d.n_ok = n
     d.events = s2.hit_events(fe, passed, fc, kind="packet", bits=16.0)
-    for e, h in zip(d.events, passed):                 # the joint form: the sync term of the hit the check passed at
+    for e, h, w in zip(d.events, passed, words):       # the joint form: the sync term of the hit the check passed at
+        e.group = hash(w)                              # of the packet's checked bits, in memory only: copies count once by it (core.events.distinct), and
+        #                                                pipeline.images tells a receiver's product of a packet by it (a product's unchecked sync bits may differ)
         e.log10_p = s2.SYNC_LOG10_P[h["kind"]]
         e.stats["check_tries"] = CHECK_TRIES[h["kind"]]
     d.search = {"tried": max(d.n_tried, 1), "windows": max(int(n_win), 1)}
@@ -151,7 +164,7 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     if d.ok:
         kinds = sorted({p["kind"] for p in pkts})
         d.evidence = (f"{n} ERT {'/'.join(kinds)} packets pass the checksum: " + meter_summary(pkts)
-                      + (" (one packet: not confirmed)" if d.weak else ""))
+                      + (" (one packet or copies of one: not confirmed)" if d.weak else ""))
         d.variant = "ERT_meter"
         d.payload = Payload.CLEAR
         d.encryption = "none: SCM / SCM+ readings are sent in the clear (no encryption field in these formats)"
@@ -175,7 +188,7 @@ class ItronErt(fr.DeviceDemodRows, Demodulator):
     integrity = ("SCM: BCH(255,239)-shortened 16-bit check 0x6F63 over bits 16-95; SCM+: CRC-16/CCITT init 0xFFFF over bytes "
                  "2-13 sent inverted (rtlamr residue 0x1D0F; the legacy synthetic ^0x1D0F form counted as a second hypothesis) "
                  "with protocol id 0x1E and a non-zero id; in the joint form: 16 bits per packet net of its hypotheses plus its "
-                 "sync term (12.1 SCM / 14.8 SCM+ bits), net of log2 C(N, k) over the verifier's windows; two packets to confirm")
+                 "sync term (12.1 SCM / 14.8 SCM+ bits), net of log2 C(N, k) over the verifier's windows; two packets of different content to confirm")
     open_fields = ("carrier_offset_hz", "packets", "meters", "bursts", "sync_hits", "chip_rate_hz")
     encryption = "none: SCM / SCM+ readings are sent in the clear"
     sources = ("bemasher/rtlamr scm/scm.go, scmplus/scmplus.go", "merbanan/rtl_433 src/devices/ert_scm.c, scmplus.c")
@@ -184,9 +197,10 @@ class ItronErt(fr.DeviceDemodRows, Demodulator):
 
     def check_events(self, events, search):
         """The joint form over these packets (16 bits each net of its hypotheses, plus its sync term, net of the
-        windows of the whole search: base check_events); ok with one, weak (VERIFIED only) with fewer than two."""
-        bits, ok, _ = super().check_events(events, search)
-        return bits, ok, len(events) < 2
+        windows of the whole search: base check_events), equal packets once; ok with one, weak (VERIFIED only) with fewer than two."""
+        es = distinct(events)
+        bits, ok, _ = super().check_events(es, search)
+        return bits, ok, len(es) < 2
 
     stage2 = s2.VERIFIER
 

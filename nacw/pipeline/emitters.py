@@ -47,6 +47,7 @@ from ..core.capture import SnippetSource
 from ..core.channelizer import CHUNK
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
+from ..stage2_verify.waveforms.neptune_r900 import CHANNELS_HZ as NEPTUNE_HZ
 from .confidence import CONFIRM_MIN_INTEGRITY_BITS, ladder
 
 MIN_ON = 0.2                  # a channel is searched where boxes cover it for this fraction of the analysed time
@@ -59,12 +60,15 @@ STEP_BINS = 8                 # the widest step the detector draws a narrow emis
 HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
-RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
-PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
-         "vdl2_136975", "air_band_voice")
+RASTER = {"iridium": (1e7 / 240, 1616e6 + 0.5e7 / 240), "fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
+PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "packet_9600_g3ruh", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
+         "vdl2_136975", "air_band_voice",
+         "vor", "ils_localizer", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6")
+PEAKS += ("meteor_m_lrpt",)
+PEAKS += ("motorola_type2_control", "edacs_control", "iem_ifb_fm_stereo")
 RIDERS = ("mdc1200",)          # bursts inside another waveform's transmissions: searched on the narrow peaks too, and what they are found on is searched on (file mode)
 AIR_HZ = (118.0e6, 25e3)      # the raster of the air band: a narrow peak there asks for its channel, whatever line in it made the peak (wave 3D)
-AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
+AIR = ("acars_vhf", "vdl2_136975", "air_band_voice", "vor", "ils_localizer")
 PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "ssr_interrogation_1030": (1030e6,), "uat_978": (978e6,), "uat_978_ground_uplink": (978e6,),
           "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
 PULSED["landis_gyr_gridstream_900"] = tuple(902.1e6 + 100e3 * k for k in range(259))      # no pulses: frames of 10 to 100 ms on hop channels, each channel seldom (wave 3G)
@@ -72,14 +76,27 @@ PULSED["uhf_rfid_gen2_reader_900"] = tuple(902.75e6 + 500e3 * k for k in range(5
 PULSED["nordic_esb_2g4_gfsk"] = tuple(2401e6 + 1e6 * k for k in range(82))                # no hopping: a link stays on one channel until it is disturbed (wave 3H)
 PULSED["bluetooth_le_ext_adv"] = tuple(2402e6 + 2e6 * k for k in range(40))
 PULSED["microwave_oven"] = (2427e6, 2447e6, 2467e6)      # cuts of 24 MHz that overlap: the carrier wanders over a few of them
-UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
+PULSED["iridium"] = tuple(RASTER["iridium"][1] + RASTER["iridium"][0] * k for k in range(252))      # bursts of 5 to 20 ms, each channel seldom; a row takes any carrier within half a step (Doppler)
+PULSED["vhf_dsc_ch70"] = (156.525e6,)          # no pulses: calls of half a second, a few an hour, on one channel
+PULSED["cv2x_pc5"] = (5900e6, 5910e6, 5920e6)      # subframes of 1 ms from many senders in channels of 10 MHz, two of which may be one carrier of 20 (burst of 2026-12-27)
+PULSED["neptune_r900"] = NEPTUNE_HZ           # one message of 7 ms every 14 s, on another of 50 channels each time
+UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven", "neptune_r900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
+PULSED.update({w: tuple(registry.verifier(w).raster_hz) for w in ("dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_uplink", "dji_lightbridge_link", "wifi_ofdm_5mhz")})      # wave 3J: hops and bursts of a drone's link
+UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_link"}
+BURIED = {"gps_l1_ca": (1575.42e6, 12.0), "glonass_l1of": (1601.71875e6, 10.5), "galileo_e1_os": (1575.42e6, 8.0)}      # under the noise: no box is ever theirs, so they are asked for whenever the look holds the channel, and they explain no box (centre, seconds stage 3 can use)
+BURIED_SAMPLES = 1 << 30       # ... and at most so many samples are read for stage 3 (2 s at 500 MSps)
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
-ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
-BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
-        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
-        "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
-        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
-CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
+ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot", "sirius_xm", "sirius_xm_terrestrial"}
+BAND = {"iridium": 31.5e3, "fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
+        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "packet_9600_g3ruh": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3, "vhf_dsc_ch70": 16e3,
+        "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "vor": 25e3, "ils_localizer": 25e3, "mode_s_adsb_1090": 2.6e6,
+        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
+        "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "cv2x_pc5": 9e6, "neptune_r900": 131e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3,
+        "radiosonde_rs41": 12.5e3, "radiosonde_dfm": 12.5e3, "radiosonde_imet4": 12.5e3, "radiosonde_lms6": 17e3, "sirius_xm": 4.5e6, "sirius_xm_terrestrial": 4.0e6, "gps_l1_ca": 2.046e6, "glonass_l1of": 8.3345e6, "galileo_e1_os": 4.092e6}
+BAND.update(motorola_type2_control=12.5e3, edacs_control=16e3)
+BAND["iem_ifb_fm_stereo"] = 200e3      # (a microphone's tone cannot pay for a search over channels: its own bound is 10^-4.1 at best)
+CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6, "sirius_xm": 1.8e6, "sirius_xm_terrestrial": 1.8e6}      # the box width handed to the stages (else BAND)
+BAND["meteor_m_lrpt"] = 124e3   # 115 kHz, and 4 kHz of Doppler shift to either side
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
 FM_PROGRAMME_S = 1.0          # over this much of the recording (the live loop's last window)
@@ -93,6 +110,7 @@ NR_WINDOW, NR_STEP = 12e6, 4e6      # an SS/PBCH block at 30 kHz is 7.2 MHz wide
 NR_AVERAGED = ("cell_cband_tdd", "cell_2500_tdd")      # the records whose carriers are also searched for by averaging their block (_nr_averaged)
 NR_SPAN, NR_CUTS = 32e6, 4          # block centres this close together share one cut of the recording; so many cuts are held at once (0.5 GB each)
 HOW_AVERAGED = "search over the whole recording"
+HOW_PLAN = "search of the band's fixed channels"      # box or no box (_sdars)
 LTE_WIDTHS = (1.08e6, 2.7e6, 4.5e6, 9.0e6, 13.5e6, 18.0e6)      # what 1.4 to 20 MHz carriers occupy
 PSD_N, PSD_FRAMES = 1 << 20, 16
 SWING_HZ, GUARD_HZ = 200e3, 1.4e6   # the guard between two NR carriers: the piece this wide, in steps of about 200 kHz, whose power changes least (Spectrum.quietest)
@@ -385,8 +403,10 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
               and (any(a <= f <= b for a, b in regs) or w in UNBOXED and any(a < channels[-1] and b > channels[0] for a, b in regs))]
         if w == "microwave_oven" and not cs and ver.bandwidth_hz <= 0.98 * capiq.rate and any(a < channels[-1] and b > channels[0] for a, b in regs):
             cs = [capiq.fc]                                   # it has no channels: a look too narrow for one of the three cuts is searched whole
-        for i in range(0, len(cs), PULSED_AT_ONCE):
-            here = cs[i: i + PULSED_AT_ONCE]
+        at_once, n_all, mine = int(getattr(ver, "channels_at_once", PULSED_AT_ONCE)), len(cs), []
+        cs = _answering(ver, long, cs, at_once, device)
+        for i in range(0, len(cs), at_once):
+            here = cs[i: i + at_once]
             with blas_threads(1), stage_engine.stage_scope():
                 cuts = long.channelizer(None if long.backend in ("numpy", "cupy") else np).extract_many([(f, ver.bandwidth_hz, ver.oversample) for f in here])
                 ys = [c[0] if device else to_host(c[0]) for c in cuts]
@@ -405,14 +425,80 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                         dem.place(d, f, float(c[2] or 0.0), len(y), fs)
                     for k in [k for k in v.handoff if k.startswith("_")]:
                         del v.handoff[k]
-                    e = _judge(w, v, d, len(cs), next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
+                    e = _judge(w, v, d, n_all, next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
+                    if e is not None and w == "iridium":      # drawn at its bursts' own carrier, up to half a step from the channel (Doppler)
+                        e.fc = float(np.median([x.fc for x in v.events]))
+                        e.f_lo, e.f_hi = e.fc - 0.5 * BAND[w], e.fc + 0.5 * BAND[w]
                     if e is not None:
-                        out.append(e)
-                        if pool is not None:
-                            pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
+                        mine.append(e)
                 del cuts, ys, vs
+        for e in _apart(mine, float(getattr(ver, "same_within_hz", 0.0))):
+            out.append(e)
+            if pool is not None:
+                pool.add(w, e.entry, e.v, e.d, "ladder", looks=n_all)
         if w in UNBOXED and hasattr(dem, "frames_together"):
             _hops_together(w, [e for e in out if e.waveform == w])
+    return out
+
+
+def _apart(found: list[Emitter], near: float) -> list[Emitter]:
+    """The finds of one waveform without those less than `near` Hz (Verifier.same_within_hz) from a better one: a wide signal answers on neighbouring channels of its raster
+    too. Better is the higher level, and of one level the better bound."""
+    out: list[Emitter] = []
+    for e in found if not near else sorted(found, key=lambda e: (-int(e.level), e.log10_pfa)):
+        if not near or all(abs(k.fc - e.fc) >= near for k in out):
+            out.append(e)
+    return out
+
+
+def _answering(ver, long, cs: list[float], at_once: int, device: bool) -> list[float]:
+    """The channels worth reading whole: all of them, or, for a waveform that names `probes` (count, seconds), those on which it verifies in one of that many short pieces spread over the recording."""
+    n, sec = getattr(ver, "probes", (0, 0.0))
+    if not n or not cs or long.duration <= 2 * n * sec:
+        return cs
+    out = []
+    for i in range(0, len(cs), at_once):
+        here = cs[i: i + at_once]
+        with blas_threads(1), stage_engine.stage_scope():
+            ask = [(f, ver.bandwidth_hz, ver.oversample, t, t + sec) for f in here for t in ((long.duration - sec) * k / (n - 1) for k in range(n))]
+            cuts = long.channelizer(None if long.backend in ("numpy", "cupy") else np).extract_many(ask)
+            ys = [c[0] if device else to_host(c[0]) for c in cuts]
+            vs = ver.run_rows(ys, cuts[0][1], [StageRow(None, a[0], float(c[2] or 0.0), len(y)) for a, c, y in zip(ask, cuts, ys)])
+            out += [f for f in here if any(v.verified for a, v in zip(ask, vs) if a[0] == f)]
+    return out
+
+
+def _buried(capiq, library: dict) -> list[Emitter]:
+    """The waveforms of BURIED on their own channel, wherever the look is tuned as long as it holds it. The verifier reads the first `search_s` of the recording; what it finds is read on
+    for as long as stage 3 has use for."""
+    out = []
+    for w, (f, most_s) in BURIED.items():
+        ver, dem = registry.verifier(w), registry.demodulator(w)
+        entry = next((e for e in library["entries"] if w in (e.get("waveforms") or [])), None)
+        if entry is None or abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz > 0.49 * capiq.rate:
+            continue
+        long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+        dur, device = long.n / long.rate, stage_engine.current_engine() == "device"
+        if dur < ver.min_duration_s:
+            continue
+        with blas_threads(1), stage_engine.stage_scope():
+            ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
+
+            def ask(stage, seconds, v=None):
+                y, fs, t = ch.extract_many([(f, ver.bandwidth_hz, ver.oversample, 0.0, min(dur, seconds))])[0]
+                y = y if device else to_host(y)
+                r = stage.run_rows([y], fs, [StageRow(None, f, float(t or 0.0), len(y), ver=v)])[0]
+                r.attempted = True
+                if v is None:
+                    r.handoff.update(fc_hz=f, fs_hz=fs)
+                else:
+                    r.fields.setdefault("fc_hz", f)
+                return stage.place(r, f, float(t or 0.0), len(y), fs)
+            v = ask(ver, ver.search_s)
+            d = ask(dem, max(ver.search_s, min(most_s, BURIED_SAMPLES / long.rate)), v) if v.verified else None
+        e = _judge(w, v, d, 1, entry, f)
+        if e is not None:
+            out.append(e)
     return out
 
 
@@ -704,14 +790,31 @@ def _atsc3(capiq, tracks: list, entry_of, known: list[Emitter]) -> list[Emitter]
     return out
 
 
+def _sdars(capiq, entries: dict, known: list[Emitter]) -> list[Emitter]:
+    """Satellite radio on every channel of its plan the capture covers, box or no box: its repeaters show 15 dB below the noise, where no box is drawn. Every channel is paid for."""
+    from ..core.sdars import SATELLITE, TERRESTRIAL
+    plan = {"sirius_xm_terrestrial": (TERRESTRIAL, "sirius_xm_repeater"), "sirius_xm": (SATELLITE, "sirius_xm")}
+    cs = {w: [f for f, x in p if abs(f - capiq.fc) + 0.5 * x.band_hz <= 0.5 * capiq.rate and not any(e.waveform == w and abs(e.fc - f) < 0.5e6 for e in known)]
+          for w, (p, r) in plan.items() if r in entries}
+    if not any(cs.values()):
+        return []
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    out = [e for w in cs for e in _run(w, long, cs[w], entries[plan[w][1]], tried=sum(map(len, cs.values())))]
+    for e in out:
+        half = 0.5 * next(x.band_hz for f, x in plan[e.waveform][0] if f == e.fc)                    # (known ones: BAND's width)
+        e.f_lo, e.f_hi, e.source = e.fc - half, e.fc + half, HOW_PLAN
+    return out
+
+
 def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed, pool=None) -> tuple[list[Emitter], Spectrum | None]:
     """Every always-on emitter the ladder settled, and those found by searching the channels the detector's boxes cover
     (module docstring). Results of the traffic waveforms (P25, DMR, paging) are added to `pool`, so that each box over
     them is labelled or listed as containing them from its own events (pipeline.boxes)."""
     entries = {e["id"]: e for e in library["entries"]}
     known = ladder_emitters(tracks, rows, entries)
+    planned = _sdars(capiq, entries, known) + _buried(capiq, library)
     if not tracks:
-        return known, None
+        return known + planned, None
     obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s
     cover = Cover(tracks, capiq, obs_s)
     runs = cover.runs()
@@ -726,7 +829,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         for w in list(e.get("waveforms") or []) + list(e.get("coexist_rare") or []):
             if w in PULSED and e.get("kind") != "cross_track":
                 pulsed.setdefault(w, []).append(e)
-    found: list[Emitter] = _pulsed(capiq, tracks, pulsed, pool)
+    found: list[Emitter] = _pulsed(capiq, tracks, pulsed, pool) + planned
     if not set(by_wave) & (set(RASTER) | set(PEAKS) | {"lte_downlink", "nr_fr1_dl"}):
         return sorted(known + found, key=lambda e: (e.f_lo, e.f_hi)), None
     sp = Spectrum(capiq)
@@ -818,15 +921,15 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
 
 # ------------------------------------------------------------------------------------------------ labels
 def in_channel_share(e: Emitter) -> float | None:
-    """The part of its channel's power that is a station's own, for one that is searched for below the noise and is flat over its channel (ATSC 3.0): from the SNR of its
+    """The part of its channel's power that is a station's own, for one that is searched for below the noise and is flat over its channel (ATSC 3.0, satellite radio): from the SNR of its
     pilots, else of its bootstraps, or from the coherence of its cyclic prefix. None for every other waveform."""
-    if e.waveform != "atsc3_tv":
+    if e.waveform not in ("atsc3_tv", "sirius_xm", "sirius_xm_terrestrial"):
         return None
     m, f = getattr(e.v, "measurements", None) or {}, getattr(e.d, "fields", None) or {}
     for c in m.get("channels") or []:                     # several stations in one result: this one's figures
         if abs(float(c.get("fc_hz", 0.0)) - e.fc) < 1e3:
             m = c
-    if m.get("path") == "body" and m.get("coherence"):
+    if (m.get("path") == "body" or "system" in m) and m.get("coherence"):
         return float(m["coherence"])
     snr = [float(x) for x in (m.get("snr_db"), None if f.get("channels") else f.get("snr_db")) if x is not None]
     return 1.0 - 1.0 / (1.0 + 10 ** (max(snr) / 10)) if snr else None
@@ -881,7 +984,7 @@ def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, col_hz:
     record does. `stations`: always-on emitters need not fill it (a track merged over the FM band is its stations'; what each of its boxes
     is, keep_inside decides)."""
     best = None
-    for (lab, eid), es in _by_record([e for e in emitters if makes(sp, e, lo, hi)], lo, hi).items():
+    for (lab, eid), es in _by_record([e for e in emitters if e.waveform not in BURIED and makes(sp, e, lo, hi)], lo, hi).items():
         for lv in (Level.CONFIRMED, Level.VERIFIED):
             at = [e for e in es if e.level >= lv]
             sh = sp.share(lo, hi, [(e.f_lo, e.f_hi) for e in at]) if at else 0.0

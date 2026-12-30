@@ -96,4 +96,4 @@ Taken from the data-suite runs themselves (`nacw classify --attempt-decode`); no
 - The 4 batch `decode_summary` tests: your call between (a), (b) or (c) in section 3.
 - The live FM replay pin: an interaction between packages, also failing on main.
 
-Logs and the full row analysis are in `/tmp/claude-1072903897/s/319337503655/scratchpad/phase1b/acc6/` (`fast.log`, `slow_cpu.log`, `slow_gpu.log`, `data_cpu.log`, `data_gpu.log`, `timings_cpu.jsonl`, `timings_gpu.jsonl`, `analysis.txt`). The scripts are `/tmp/claude-1072903897/s/319337503655/scratchpad/phase1b/scripts/analyse_round3.py` and `/tmp/claude-1072903897/s/319337503655/scratchpad/phase1b/scripts/timing_table.py`.
+Logs and the full row analysis are in `<scratchpad>/phase1b/acc6/` (`fast.log`, `slow_cpu.log`, `slow_gpu.log`, `data_cpu.log`, `data_gpu.log`, `timings_cpu.jsonl`, `timings_gpu.jsonl`, `analysis.txt`). The scripts are `<scratchpad>/phase1b/scripts/analyse_round3.py` and `<scratchpad>/phase1b/scripts/timing_table.py`.

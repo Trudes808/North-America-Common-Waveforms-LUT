@@ -1,7 +1,7 @@
 # Phase 17A: a box claims only what the carrier in it earned, and never the receiver's image of a packet
 
 Branch `phase17a-box-levels` from `review-merge` `8909eee`. Not pushed. 2026-12-24. Code: `beb5503` (later commits hold documents, figures and this report).
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p17a/`, called `<s>` below. "Before" is `p14p/r2`, "after" `<s>/r3`.
+Scratch: `<scratchpad>/p17a/`, called `<s>` below. "Before" is `p14p/r2`, "after" `<s>/r3`.
 
 ## What a confirmed box means now
 

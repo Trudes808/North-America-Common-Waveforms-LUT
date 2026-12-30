@@ -479,7 +479,7 @@ waveforms:
       matched_filter: "integrate-and-dump at 3600 bps after FM discrimination"
       known_structure: ["84-bit frame = 8-bit sync + 76 interleaved bits", "deinterleave 76 bits as 19 x 4 (bit i goes to position 1, 20, 39, 58, 2, 21, ...)",
                         "76 bits = 38 information bits each followed by a parity bit p[i] = d[i] xor d[i-1] (single-error-correcting rate 1/2)",
-                        "38 bits = 27 data bits (16-bit address + 1 group flag + 10-bit command) + 10-bit CRC + 1", "data are sent inverted; address XOR 0x33C7 and command XOR 0x32A restore the plain values"]
+                        "38 bits = 27 data bits (16-bit address + 1 group flag + 10-bit command) + 10 check bits of a cyclic (45, 35) code shortened to (37, 27) + a zero flush bit (US 4,312,070)", "the 37 bits are sent XOR the autosynchronisation sequence 0x198703565B (US 5,784,388); the open receivers' inversion with 0x33C7 and 0x32A is its first 16 and its last 10 of 27 bits"]
       measurable: ["bit rate 3600", "0xAC autocorrelation every 84 bits", "system ID and control-channel frequency recur every few seconds"]
     demod:
       chain: "channelize 25 kHz -> FM discriminator -> 3600 bps clock recovery -> slicer -> 0xAC framing (two syncs 84 bits apart) -> deinterleave -> parity error correction -> CRC-10 -> un-XOR -> OSW state machine (1-, 2- and 3-word messages)"
@@ -491,6 +491,10 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/boatbod/op25 (lib/rx_smartnet.cc, rx_smartnet.h, rx_subchannel.cc; apps/tk_smartnet.py)", "https://github.com/robotastic/trunk-recorder (lib/smartnet)", "https://github.com/DSheirer/sdrtrunk (module/decode/moto)"]
     sources:
+      - {url: "https://patents.google.com/patent/US5784388A", supports: "preamble 0xAC, 84 / 76 / 38 / 37 / 27 bits, interleaving order, autosynchronisation sequence 0x198703565B, parity rule (figs. 2, 6, 8, 12)"}
+      - {url: "https://patents.google.com/patent/US4312070A", supports: "the same coding: cyclic (45, 35) code shortened to (37, 27), autosynchronisation, rate 1/2 parity, interleaving (the generator is not printed; x^10+x^6+x^3+x+1 is the one of the three possible ones that the open receivers' CRC constants are)"}
+      - {url: "https://patents.google.com/patent/US4692945A", supports: "27 bits to 84, 3600 bit/s, 0x308 the first word of a pair"}
+      - {url: "https://patents.google.com/patent/US5239680A", supports: "0x3C0 system status; 0x308 then 0x30B with opcode 001010: the 16-bit system number, about every three seconds"}
       - {url: "https://github.com/boatbod/op25 (lib/rx_smartnet.h, rx_smartnet.cc, frame_sync_magics.h)", supports: "sync 0xAC (8 bits), frame 84 bits, payload 76, data 27, CRC 10, XOR masks 0x33C7 / 0x32A, deinterleave order, parity rule, CRC constants, sub-channel sync 0x08 (5 bits)"}
       - {url: "https://github.com/boatbod/op25 (apps/multi_rx.py)", supports: "3600 bps FSK demodulator type"}
     unverified: ["deviation_hz", "emission_designator", "channel.bandwidth_khz", "status-bit meaning for encryption", "prevalence", "sub-audible rate 150 bps"]
@@ -537,6 +541,9 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/lwvmobile/dsd-fme (src/edacs-fme.c, provoice.c)", "https://github.com/DSheirer/sdrtrunk (module/decode/edacs)"]
     sources:
+      - {url: "https://patents.google.com/patent/US5864762A", supports: "30 ms frame: dotting, Barker word, two messages of 40 bits (12 of them BCH), each three times with the middle one inverted"}
+      - {url: "https://patents.google.com/patent/US7546135B2", supports: "288 bits at 9600 baud; 16 dotting + (5 dotting + 11-bit Barker word) + 16 dotting = 0x555557125555; two of three vote; a 12-bit pattern may be added to the BCH bits"}
+      - {url: "https://patents.google.com/patent/US4939746A", supports: "16 dotting + 16 Barker + 16 dotting"}
       - {url: "https://github.com/lwvmobile/dsd-fme (include/dsd.h, src/edacs-fme.c)", supports: "EDACS_SYNC string (= 0x555557125555), 288-bit frame with 240 payload bits, two 40-bit messages x 3 copies with middle inverted, 28 data + 12 BCH, generator 0x1539, ESK mask 0xA0, ProVoice sync strings"}
     unverified: ["deviation_hz", "emission_designator", "prevalence", "encryption call-type flag", "min_snr_db"]
     notes: ""
@@ -751,8 +758,8 @@ waveforms:
     sources:
       - {url: "https://en.wikipedia.org/w/index.php?title=Continuous_Tone-Coded_Squelch_System&action=raw", supports: "tone list 67.0-254.1 Hz"}
       - {url: "https://www.etsi.org/deliver/etsi_ts/103200_103299/103236/01.01.01_60/ts_103236v010101p.pdf", supports: "tone / code deviation table 3"}
-    unverified: ["reverse-burst timing", "which of the 51 listed tones are in the TIA-603 standard set versus vendor extras (69.3, 150.0, 159.8-254.1 odd values)"]
-    notes: "Stage-2 measurement only (an attribute of lmr_analog_nbfm, frs_gmrs, murs_151, amateur FM), not a waveform of its own in the detector."
+    unverified: ["which of the 51 listed tones are in the TIA-603 standard set (ETSI TS 103 236 table 1 lists 39 of them; 150.0, 159.8, 165.5, 171.3, 177.3, 183.5, 189.9, 196.6, 199.5, 206.5, 229.1 and 254.1 are not among those)"]
+    notes: "An attribute of lmr_analog_nbfm (frs_gmrs, murs_151, amateur FM), not a waveform of its own in the detector: that verifier's second look verifies a transmission without speech by it. Encoder tolerance +-0.75 % (ETSI TS 103 236, 6.1.3). Reverse burst 150-200 ms at 120 or 180 degrees, mains hum opens 118.8 and 179.9 Hz decoders (https://repeater-builder.com/tech-info/ctcss/ctcss-overview.html)."
 
   - id: dcs_cdcss
     name: "DCS / CDCSS digital coded squelch (DPL), 134.4 bps sub-audible"
@@ -794,8 +801,8 @@ waveforms:
     sources:
       - {url: "https://www.etsi.org/deliver/etsi_ts/103200_103299/103236/01.01.01_60/ts_103236v010101p.pdf", supports: "23-bit word, 134.4 bit/s +-0.5, bit layout (code, 100, Golay parity), LSB first, code table, deviation 300-500 / 350-750 / 400-800 Hz"}
       - {url: "https://en.wikipedia.org/w/index.php?title=Squelch&action=raw", supports: "83 standard codes"}
-    unverified: ["turn-off code duration"]
-    notes: "Attribute measurement like CTCSS."
+    unverified: []
+    notes: "Attribute of lmr_analog_nbfm like CTCSS (second look). Turn-off code: 0.2 s of alternating bits at 268.8 bit/s = a 134.4 Hz square wave; bit rate +-0.4 bit/s in TIA-603 (https://repeater-builder.com/tech-info/ctcss/ctcss-overview.html), +-2 % in ETSI TS 103 236, 6.3.3. The word is worth 7 to 9 bits net of the codes, polarities, places and timings tried, however often it repeats: it verifies, never confirms. The code number is not returned."
 
   - id: mdc1200
     name: "Motorola MDC-1200 (Stat-Alert) PTT-ID / status / emergency data bursts"
@@ -2057,10 +2064,10 @@ waveforms:
 
   - id: packet_9600_g3ruh
     name: "9600 bps packet radio: G3RUH direct-FSK AX.25 (scrambled NRZI) and IL2P, on 2 m / 1.25 m / 70 cm"
-    existing_entry: null
-    standards: ["G3RUH 9600 baud modem (AMSAT, 1995 design article; not opened)", "AX.25 v2.2 framing", "IL2P (Improved Layer 2 Protocol, as implemented in direwolf / NinoTNC)"]
+    existing_entry: "amateur_70cm and amateur_2m (listed under waveforms)"
+    standards: ["J. Miller G3RUH, 9600 Baud Packet Radio Modem Design (AMSAT article 109)", "AX.25 v2.2 framing", "IL2P (Improved Layer 2 Protocol, as implemented in direwolf / NinoTNC)"]
     regulation: {us: "47 CFR 97.307(f)(5) on 2 m (<= 19.6 kbaud, 20 kHz) and 97.307(f)(6) on 1.25 m 222-225 MHz and 70 cm (<= 56 kbaud, 100 kHz)", ca: future, mx: future}
-    bands_mhz: {us: [[144.9, 145.1], [223.52, 223.64], [430.0, 450.0]], ca: future, mx: future}
+    bands_mhz: {us: [[144.9, 145.1], [145.8, 146.0], [223.52, 223.64], [430.0, 450.0]], ca: future, mx: future}
     channel: {raster_khz: null, bandwidth_khz: [16.0, 25.0], notes: "local packet / node / BBS and Winlink channels; amateur CubeSat 9600 bps downlinks at 435-438 MHz use the same modulation but belong to the satellite family"}
     prevalence: {us: rare, ca: future, mx: future, note: "A few packet networks, Winlink RMS gateways and emergency-communications groups; the modulation is far more often heard from CubeSats passing overhead."}
     us_sites: [tower_site, outdoor_urban, outdoor_suburban, outdoor_rural, indoor_home]
@@ -2068,7 +2075,7 @@ waveforms:
     rx_level: moderate
     us_activity: "bursty on demand (BBS / node traffic, Winlink sessions), quiet most of the time"
     lut:
-      modulation: "direct-FM baseband FSK (2-level, filtered) at 9600 baud of NRZI data scrambled by a self-synchronising x^17+x^12+1 scrambler; IL2P frames use the same 2-level FSK without the G3RUH scrambler"
+      modulation: "direct-FM baseband FSK (2-level; pulse flat to 3300 Hz, 6 dB down at 4800 Hz, nothing past 6300 Hz) at 9600 baud of NRZI data scrambled by a self-synchronising x^17+x^12+1 scrambler; IL2P frames use the same 2-level FSK without the G3RUH scrambler"
       symbol_rate_hz: 9600
       bit_rate_bps: 9600
       deviation_hz: [3000]
@@ -2096,11 +2103,14 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/wb2osz/direwolf (src/demod_9600.c, demod_9600.h, il2p_*.c)", "https://github.com/EliasOenal/multimon-ng (demod_fsk96.c)"]
     sources:
+      - {url: "https://www.amsat.org/amsat/articles/g3ruh/109.html", supports: "polynomial 1 + X^12 + X^17; +-3 kHz deviation (3.0 to 3.2 kHz measured on the public OPS-SAT recording of esa/gr-opssat), RF spectrum 20 kHz wide at -60 dB; pulse shape; 6 kHz receive filter"}
+      - {url: "https://web.tapr.org/meetings/DCC_2020/DCC_2020_Proceedings_25MB.pdf", supports: "G3RUH 9600 is NRZI (differentially) encoded, IL2P is not"}
+      - {url: "https://www.ax25.net/AX25.2.2-Jul%2098-2.pdf", supports: "flag 3.1, bit stuffing 3.6, check 3.7, bit order 3.8, least frame 136 bits 3.9, flags as fill 3.11, address field 3.12, N1 of 256 octets 6.7.2.1"}
       - {url: "https://github.com/wb2osz/direwolf (src/demod_9600.h, demod_9600.c, hdlc_rec.c, il2p.h)", supports: "descramble(): out = in ^ (state >> 16) ^ (state >> 11), i.e. taps 17 and 12; scrambling used for AX.25 and not for IL2P; IL2P_PREAMBLE 0x55, IL2P_SYNC_WORD 0xF15E48, header 13 + 2 parity, max payload 1023, 5 blocks, 16 parity symbols"}
       - {url: "https://github.com/EliasOenal/multimon-ng (demod_fsk96.c)", supports: "descrambler taps 0x20000 / 0x01000 / 0x00001 (shifts 17, 12, 0)"}
       - {url: "https://en.wikipedia.org/wiki/AX.25", supports: "9600 baud G3RUH FSK used on VHF / UHF"}
       - {url: "https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=97", supports: "97.307(f)(5) and (f)(6) symbol-rate and bandwidth limits; 97.305(c) bands"}
-    unverified: ["deviation_hz", "emission_designator", "bands (local channel choice)", "prevalence", "min_snr_db"]
+    unverified: ["emission_designator", "bands (local channel choice)", "prevalence", "min_snr_db"]
     notes: "VARA FM (proprietary Winlink modem, audio OFDM-like) also runs on 2 m / 70 cm FM channels: see hf_winlink_digital."
 
   - id: dstar

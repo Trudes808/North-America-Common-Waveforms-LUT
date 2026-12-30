@@ -153,4 +153,4 @@ Every pair between my 4 ids and atsc_tv, hd_radio_fm, noaa_weather_radio and eas
 - `tools/bench_cellular.py`, `tools/bench_uplink.py`.
 - The `waveforms:` lists of the cell_* entries and cbrs_3550.
 
-Scans and logs are in /tmp/claude-1072903897/s/319337503655/scratchpad/w2b/ (real/, cascade/, synth_report/). Nothing of mine is still running.
+Scans and logs are in <scratchpad>/w2b/ (real/, cascade/, synth_report/). Nothing of mine is still running.

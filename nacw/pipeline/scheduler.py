@@ -51,6 +51,10 @@ an item only when its expected cost fits the credit (an item that cannot fit eve
 is full). Verifiers are not interruptible, so the budget is checked between items: an item that runs past the credit
 leaves a debt that the next steps pay back (an overrun, counted). Items that wait for credit are counted as deferred;
 entries that leave the backlog unworked (bounded backlog, expired evidence) are counted as dropped.
+What the budget decides is how much of the work is done by when, not what it finds: a channel search that comes late reads the signal it
+was due on (Intake._sweep_window), as long as that is held (iq_horizon_s). So once the backlog is worked the names do not depend on how
+busy the machine was, nor on searches for waveforms that are nowhere. A loop behind its budget has said less so far; one that stays
+behind for longer than the horizon searches other signal than one that keeps up.
 
 More signal over time: attempt k of a pending entry presents a window of first_window x growth^k (at least the
 verifiers' min_duration_s x 1.5, at most max_window_s). On a recording it is one contiguous window of the same
@@ -95,6 +99,7 @@ from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
+from .due import AsOf, LiveDue
 from .emitters import BAND
 from .intake import Intake
 from .live_average import LiveAverage
@@ -262,8 +267,10 @@ class LiveConfig:
     sweep_group_max: int = 64             # channels per batched search ...
     sweep_max_debt_s: float = 0.3         # ... which may run this far past the credit (a batch costs a third per channel of single
                                           # searches; the debt is paid back by the next steps, an overrun)
-    beside_share: float = 0.05            # searches for waveforms no box waits for (pipeline.beside) take this share of the budget given so far before
+    beside_share: float = 0.02            # searches for waveforms no box waits for (pipeline.beside) take this share of the budget given so far before
                                           # other work, as far as the credit pays for them, and what is left when nothing else is due
+                                          # (measured at real time on an overloaded 100 MSps look: 2 % costs the others nothing and finds a common id within
+                                          # half a second; 10 % and 20 % cost them 5 and 8 % of their entries)
     resweep_after_s: float | None = 10.0  # a waveform searched for without success is looked for again after this many stream
                                           # seconds while boxes that admit it keep coming (lowest priority; None: never)
     le_accumulate: bool = True            # LE-data searches analyse only new signal and are judged with the channel's earlier ones
@@ -392,8 +399,11 @@ class CostModel:
         r[1] = x if r[0] == 0 else (1 - 0.1 * self.alpha) * r[1] + 0.1 * self.alpha * x      # one call per channel of the batch
         r[0], r[2], r[3] = r[0] + 1, r[2] + (1 if won else 0), r[3] + 1
 
-    def p_sweep(self, w: str, n: int) -> float:
+    def p_sweep(self, w: str, n: int, prior: float | None = None) -> float:
+        """The chance that one more search of a channel finds the waveform, after n; `prior`: the chance before any was searched (four searches' weight), else even."""
         r = self._sweep_row(w)
+        if prior is not None:
+            return (r[2] + 4.0 * prior) / (r[3] + 4.0) * 0.7 ** n
         return (r[2] + 1.0) / (r[3] + 2.0) * 0.7 ** n
 
     def table(self) -> dict:
@@ -471,7 +481,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames, LiveTight, LiveBeside):
+class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames, LiveTight, LiveBeside, LiveDue):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -484,6 +494,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self.cost = CostModel()
         self.grids = pilot_grids_from_manifest(library)
         self.now = 0.0
+        self._init_due()
         self.credit = 0.0
         self.labels: dict[int, DetectionLabel] = {}
         self._next_det = 0
@@ -515,7 +526,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             from .subchannels import split_entry
             splitter = split_entry
         self.splitter = splitter
-        self._last_det: dict[str, Detection] = {}    # entry -> its newest detection (what a split cuts)
+        self._last_det = AsOf(self)                  # entry -> its newest detection (what a split cuts), as of the time the loop works at
         self._sib_queue: dict[tuple, float] = {}     # (settled entry, co-resident waveform) -> stream time it is due
         self._sib_tries: dict[tuple, tuple] = {}     # (an entry's waveform, coexisting waveform) -> (found, tried)
         self._follow_queue: dict[str, float] = {}    # confirmed entry with identity fields still empty -> stream time due
@@ -606,6 +617,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if now is None:
             now = max([d.end for d in detections] + [self.now])
         self.now = max(self.now, float(now))
+        self._stream = max(self._stream, self.now)
+        self._note_time()
         for lk in (({look} if look else set()) | {d.look for d in detections}) if count_frame else ():
             self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
         if count_frame and self.cfg.emitters:
@@ -623,7 +636,10 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             d.det_id = self._next_det
             self._next_det += 1
             d.meta.setdefault("look_frame", self.look_frames.get(d.look, 0))
+            d.meta["at"] = self.now
             self.stats["detections"] += 1
+            if self._sweepable(d) and not d.parent:
+                self._box_asks(d)
             if self._beside and self._sweepable(d):
                 self._beside_ask(d)
             out.append(self._gate(d, hits))
@@ -725,6 +741,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self._frame0[e.eid] = d.meta.get("look_frame", 0)
         self._last_frame[e.eid] = (d.look, d.meta.get("look_frame", d.frame))
         self._evidence[e.eid] = deque()
+        self._stage_at[e.eid] = self.now
         self._join(e, d)
         self.stats["new_entries"] += 1
         if s is not None and not self._enlist(e, d, s) and e.sighting.get("low") and self._wants_split(e):
@@ -770,8 +787,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         ev.append(d)
         if e.eid in self._asks:
             self._guess_seen(e, d)
-        while len(ev) > self.cfg.max_evidence:
-            ev.popleft()
+        self._bound_evidence(ev)
         if d.kind == "snippet":
             snips = [x for x in ev if x.kind == "snippet"]
             while len(snips) > self.cfg.max_snippets_per_entry:
@@ -860,7 +876,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         return v * p / max(c, 1e-3), v, p, c
 
     def _window_s_estimate(self, e: Entry) -> float:
-        ev = self._evidence.get(e.eid)
+        ev = self._seen_of(e.eid)
         if ev and all(x.kind == "snippet" for x in ev):
             return sum(x.dur for x in list(ev)[-self.cfg.max_snippets_per_attempt:])
         return self._next_window(e)
@@ -948,7 +964,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if kind == "measure" and key in self._pre:
             return self.cost.decide_s                                     # measured ahead: the look-up is left
         if kind == "measure" and self.cost.n_stage1_batch:
-            ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
+            ev = [x for x in self._seen_of(key) if x.source is not None]
             if ev and self._batchable(ev):
                 return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
         if kind == "spot" and self._spots:
@@ -1162,20 +1178,31 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         elif kind == "spot":
             if not self._spot_channels():
                 d, eid = self._spots.popleft()
-                self._spot_check(d, eid)
+                if d.end >= self._held_from():
+                    with self._at(self._came(d)):
+                        self._spot_check(d, eid)
         elif kind == "child":
             d, cid = self._child_checks.popleft()
-            self._child_check(d, cid)
+            if d.end >= self._held_from():
+                with self._at(self._came(d)):
+                    self._child_check(d, cid)
         elif kind == "recheck":
-            self._recheck(key, self._rechecks.pop(key))
+            d = self._rechecks.pop(key)
+            if d.end < self._held_from():                  # the box that saw it again is gone: its newest one, if that is held
+                d = self._last_det.get(key) or d
+            if d.end >= self._held_from():                 # (else the entry stays stale, and is asked again when it is seen again)
+                with self._at(self._came(d)):
+                    self._recheck(key, d)
         elif kind == "attempt":
             self._attempt(key)
         elif kind == "split":
-            self._split(key)
+            with self._at(self._first_time(self._split_queue.get(key, self.now), lambda: (d := self._last_det.get(key)) is not None and d.t0 >= self._held_from())):
+                self._split(key)
         elif kind == "sibling":
             self._sibling(key)
         elif kind == "followup":
-            self._followup(key)
+            with self._at(self._follow_due(key)):
+                self._followup(key)
         elif kind == "guess":
             self._guess_work(key)
         self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else (key[0] if kind in ("sibling", "guess") else ""),
@@ -1307,7 +1334,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     def _intake_evidence(self, eid: str) -> list[Detection]:
         """The detections intake measures for a pending entry: the newest and those of its source within
         measure_window_s before it (empty: no IQ)."""
-        ev = [x for x in self._evidence.get(eid, []) if x.source is not None]
+        ev = [x for x in self._seen_of(eid) if x.source is not None]
         if not ev:
             return []
         newest = ev[-1]
@@ -1315,7 +1342,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
 
     def _unmeasured(self) -> list[Entry]:
         """Unmeasured pending entries in intake order (children last, second looks after first ones, most seen first)."""
-        unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and not e.sighting.get("low")]
+        unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and not e.sighting.get("low") and not self._gone(e)]
         unm.sort(key=lambda e: (e.kind == "child", self._child_rank.get(e.eid, (0, 0.0)), self._spot_labelled(e), -e.detections, e.first_seen))
         return unm
 
@@ -1341,8 +1368,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         is folded instead."""
         low = []
         for e in self._low():
-            ev = self._evidence.get(e.eid)
-            hits = self.known(ev[-1])[0] if ev and self._sweepable(ev[-1]) else []
+            ev = self._seen_of(e.eid)
+            hits = [h for h in (self.known(ev[-1])[0] if ev and self._sweepable(ev[-1]) else []) if h.eid != e.eid]
             if hits:
                 self._fold(e, hits[0], "folded_channel")
             else:
@@ -1385,11 +1412,12 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 break
             if n >= paid and eid != first and holders and self._held(eid, holders):
                 continue                                  # past the credit, a box inside a measured pending entry waits
-            ev = self._intake_evidence(eid)
-            if not ev or not self._batchable(ev):
-                continue
-            t0 = time.perf_counter()
-            t, view, dets = self._track_of(ev, self.cfg.low_max_samples if batch else None)
+            with self._at(self._measure_due(eid)):
+                ev = self._intake_evidence(eid)
+                if not ev or not self._batchable(ev):
+                    continue
+                t0 = time.perf_counter()
+                t, view, dets = self._track_of(ev, self.cfg.low_max_samples if batch else None)
             jobs.setdefault(id(view.base), []).append((eid, tuple(x.det_id for x in ev), t, view, dets, time.perf_counter() - t0))
             n += 1
         for grp in jobs.values():
@@ -1445,6 +1473,10 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         return measure_band(fake, max(max(ts) - min(ts), 1e-3))
 
     def _intake(self, eid: str) -> None:
+        with self._at(self._measure_due(eid)):
+            self._take_in(eid)
+
+    def _take_in(self, eid: str) -> None:
         led = self.ledger
         e = led.entries.get(eid)
         if e is None or e.state != "pending" or e.stage != "unmeasured":
@@ -1473,6 +1505,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._fold(e, other, "merged_pending")
             return
         e.stage = "measured"
+        self._stage_at[eid] = self.now
         self._s1[eid] = (t, sdw, band)
         self._set_stage1(e, t, dn, newest.rate or newest.source.rate)
         done = self._searched(e)
@@ -1661,8 +1694,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     # ------------------------------------------------------------------ stages 2 / 3
     def _usable(self, e: Entry) -> list[Detection]:
         """The evidence whose IQ still exists (iq_horizon_s)."""
-        h = self.cfg.iq_horizon_s
-        return [x for x in self._evidence.get(e.eid, []) if x.source is not None and (h is None or x.end >= self.now - h)]
+        h = self._held_from()
+        return [x for x in self._seen_of(e.eid) if x.source is not None and x.end >= h]
 
     def _windows(self, e: Entry) -> list[tuple]:
         """The signal the next attempt presents: [(source view, window_s, own detection or None, detection ids)]."""
@@ -1682,8 +1715,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         first = self._first_local(e, ev)                                 # nor before the entry's own first detection
         end = max(min(loc_now, max(newest.end - newest.src_t0 + 0.5 * L, first + L)), 0.0)
         start = max(0.0, first, end - L)
-        if self.cfg.iq_horizon_s is not None:
-            start = max(start, self.now - self.cfg.iq_horizon_s - newest.src_t0)
+        start = max(start, self._held_from() - newest.src_t0)
         own = newest if (newest.t0 - newest.src_t0 - pad <= start + 1e-9 and newest.end - newest.src_t0 + pad >= end - 1e-9) else None
         ids = [x.det_id for x in ev if x.source is src and start <= x.t0 - x.src_t0 and x.end - x.src_t0 <= end]
         return [(WindowSource(src, start, end), end - start, own, ids)]
@@ -1715,7 +1747,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     def _ladder_dn(self, e: Entry, t: Track, sdw: dict, band: dict):
         """The stage-1 decision an attempt's ladder starts from: fresh matches (the ladder edits them); an entry verified and
         waiting for more signal tries only its waveform again."""
-        ev = self._evidence.get(e.eid)
+        ev = self._seen_of(e.eid)
         dn = self._ladder_view(decide_v2(t, sdw, band, self._library_of(ev[-1]) if ev else self.library, self.cfg.margin))
         if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
                 and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
@@ -1741,13 +1773,14 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             e = self.ledger.entries.get(eid)
             if e is None or e.state != "pending" or eid not in self._s1:
                 continue
-            wins = self._windows(e)
-            if not wins:
-                continue
-            t, sdw, band = self._s1[eid]
-            dn = self._ladder_dn(e, t, sdw, band)
-            calls.append((t, sdw, dn[0], dn[1], wins[0][0], self.cfg.max_protocols, None, dn.alternatives))
-            pre[eid] = [self._attempt_state(e), dn, None, 0.0]
+            with self._at(self._attempt_due(e)):
+                wins = self._windows(e)
+                if not wins:
+                    continue
+                t, sdw, band = self._s1[eid]
+                dn = self._ladder_dn(e, t, sdw, band)
+                calls.append((t, sdw, dn[0], dn[1], wins[0][0], self.cfg.max_protocols, None, dn.alternatives))
+                pre[eid] = [self._attempt_state(e), dn, None, 0.0]
         t0 = time.perf_counter()
         res = cascade.apply_ladders(calls) if calls else []
         share = (time.perf_counter() - t0) / max(len(calls), 1)
@@ -1759,7 +1792,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 continue                                 # merged, settled or no longer due: as one after the other
             e = self.ledger.entries[eid]
             p = pre.get(eid)
-            if p is not None and p[2] is not None and self._attempt_state(e) == p[0]:
+            with self._at(self._attempt_due(e)):
+                same = p is not None and p[2] is not None and self._attempt_state(e) == p[0]
+            if same:
                 self._attempt(eid, first=(p[1], p[2], p[3]))
             else:
                 self.stats["grouped_redone"] += 1 if p is not None else 0
@@ -1768,6 +1803,12 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         return done
 
     def _attempt(self, eid: str, first: tuple | None = None) -> None:
+        e = self.ledger.entries.get(eid)
+        if e is not None and e.state == "pending" and eid in self._s1:
+            with self._at(self._attempt_due(e)):
+                self._try(eid, first)
+
+    def _try(self, eid: str, first: tuple | None = None) -> None:
         """One attempt of a pending entry: the ladder on each window of its next attempt (_windows), the best result
         applied. `first` (phase 8P, _attempt_group): (decision, (best, Classification), seconds) of the first window's
         ladder, run ahead with the other entries of the step."""
@@ -1810,12 +1851,12 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._park(e, "no IQ for an attempt")
             return
         view, win_s, own, ids = best_win
-        for v in cl.verify if self._evidence.get(eid) else ():
-            self._ask_places(v.waveform_id, v, view, self._evidence[eid][-1].src_t0, e.look)
+        for v in cl.verify if self._seen_of(eid) else ():
+            self._ask_places(v.waveform_id, v, view, self._seen_of(eid)[-1].src_t0, e.look)
         if cl.level >= Level.VERIFIED:
             self._in_its_box(e, cl)
-        if cl.level >= Level.VERIFIED and self._evidence.get(eid):
-            self._own_result(cl, view, self._evidence[eid][-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
+        if cl.level >= Level.VERIFIED and self._seen_of(eid):
+            self._own_result(cl, view, self._seen_of(eid)[-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
         if cl.level >= Level.VERIFIED:
             self._won_view[eid] = view                   # the signal it verified on: its coexisting waveforms are probed there first
         e.attempts.append({"t": round(self.now, 4), "window_s": round(win_s, 4), "level": cl.level.name.lower(), "seconds": round(secs, 3),
@@ -1862,7 +1903,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             cl.level, cl.confidence, cl.evidence = Level.DETECTED, 0.0, f"{w} found beside the box, not in it"
 
     def _more_signal(self, e: Entry, last_window_s: float) -> bool:
-        ev = self._evidence.get(e.eid, [])
+        ev = self._seen_of(e.eid)
         if ev and ev[-1].kind == "snippet":
             return len([x for x in ev if x.kind == "snippet"]) > (len(e.attempts)) * self.cfg.max_snippets_per_attempt
         if not ev:
@@ -2076,9 +2117,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             other.stage1_s += e.stage1_s
             if other.state == "pending":
                 ev = self._evidence.setdefault(other.eid, deque())
-                ev.extend(x for x in self._evidence.get(e.eid, []) if x not in ev)
-                while len(ev) > self.cfg.max_evidence:
-                    ev.popleft()
+                ev.extend(x for x in self._seen_of(e.eid) if x not in ev)
+                self._bound_evidence(ev)
             if cl.level > other.level:
                 if e.eid in self._won_view:
                     self._won_view[other.eid] = self._won_view[e.eid]
@@ -2248,7 +2288,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._drop_child(c, "re-opened: stage 1 only")
 
     def _reach(self, e: Entry, what: str) -> None:
-        e.reached.setdefault(what, round(self.now, 4))
+        e.reached.setdefault(what, round(max(self._stream, self.now), 4))      # when it was said, not the time of the signal it rests on (pipeline.due)
 
     def _apply_cl(self, e: Entry, cl, ch) -> None:
         self._reach(e, cl.level.name.lower())
@@ -2386,10 +2426,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         into.stage1_s += e.stage1_s
         if into.state == "pending":
             ev = self._evidence.setdefault(into.eid, deque())
-            for x in self._evidence.get(e.eid, []):
+            for x in self._seen_of(e.eid):
                 ev.append(x)
-            while len(ev) > self.cfg.max_evidence:
-                ev.popleft()
+            self._bound_evidence(ev)
         self.stats[stat] += 1
         self._fold_members(e, into, text)
         self._guess_fold(e, into, text)
@@ -2399,7 +2438,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
                   self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre, self._won_view,
-                  self._keys, self._sight_of, self.unasked):
+                  self._keys, self._sight_of, self.unasked, self._stage_at):
             d.pop(eid, None)
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
@@ -2511,8 +2550,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         """A remembered window of a recording is past the IQ horizon (or of another source than the newest detection)."""
         if not isinstance(view, WindowSource) or view.base is not d.source:
             return True
-        h = self.cfg.iq_horizon_s
-        return h is not None and d.src_t0 + view.w0 < self.now - h
+        return d.src_t0 + view.w0 < self._held_from()
 
     def _sib_window(self, e: Entry | None, w: str) -> float:
         n = int((e.absent.get(w, {}) if e else {}).get("n", 0))
@@ -2529,7 +2567,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if d is None or d.source is None:
             return False
         h = self.cfg.iq_horizon_s
-        if h is not None and d.end < self.now - h:
+        if d.end < self._held_from():
             return False
         if d.kind == "snippet":
             return True
@@ -2541,7 +2579,14 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         call): its own stack entry when it verifies or confirms, "tried, absent" (with back-off for more signal, then the slow
         schedule) when it does not."""
         from .grouped import run_stages_many
-        jobs = [j for j in (self._sib_job(eid, w) for eid, w in keys) if j is not None]
+        jobs, due = [], []
+        for eid, w in keys:
+            t = self._sib_due(eid, w)
+            with self._at(t):
+                j = self._sib_job(eid, w)
+            if j is not None:
+                jobs.append(j)
+                due.append(t)
         if not jobs:
             return
         t0 = time.perf_counter()
@@ -2549,9 +2594,10 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         res = [cascade.run_stages(w, *jobs[0][4:])] if len(jobs) == 1 else run_stages_many(w, [j[4] for j in jobs], [j[5] for j in jobs])
         dt = time.perf_counter() - t0
         self.seconds["siblings"] += dt
-        for (eid, e, L, view, _, _), (v, dd) in zip(jobs, res):
+        for (eid, e, L, view, _, _), (v, dd), t in zip(jobs, res, due):
             if eid in self.ledger.entries:
-                self._sib_done(eid, w, e, L, view, v, dd, dt / len(jobs))
+                with self._at(t):
+                    self._sib_done(eid, w, e, L, view, v, dd, dt / len(jobs))
 
     def _sib_job(self, eid: str, w: str) -> tuple | None:
         """(entry id, entry, window, source view, emission, candidate) of one probe, or None (its signal is gone)."""
@@ -2573,8 +2619,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         else:
             end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0 + 0.5 * L))
             start = max(0.0, end - L)
-            if self.cfg.iq_horizon_s is not None:
-                start = max(start, self.now - self.cfg.iq_horizon_s - d.src_t0)
+            start = max(start, self._held_from() - d.src_t0)
             view = WindowSource(d.source, start, end)
         lo, hi = (e.channel[0] - 0.5 * e.channel[1], e.channel[0] + 0.5 * e.channel[1]) if e.channel else (e.f_lo, e.f_hi)
         if w == "nbiot" and e.carrier:                   # the carrier and its surroundings: the anchor may sit outside it
@@ -2651,7 +2696,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if d is None or d.source is None:
             return False
         h = self.cfg.iq_horizon_s
-        if h is not None and d.end < self.now - h:
+        if d.end < self._held_from():
             return False
         if d.kind == "snippet":
             return True

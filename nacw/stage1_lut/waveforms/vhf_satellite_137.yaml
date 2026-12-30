@@ -28,7 +28,10 @@ variants:
 requires: [bandwidth]
 requires_descriptors: 0
 
+waveforms: [meteor_m_lrpt]          # the 72 ksym/s modes: code, marker, Reed-Solomon frames (stages 2 and 3); the interleaved 80 ksym/s mode has no verifier
+
 synth: {kind: psk_burst, order: 2, differential: true, symbol_rate_hz: 4800.0, rolloff: 0.4, burst_s: [0.1, 1.0]}
+synth_more: [{kind: transmitter, waveform: meteor_m_lrpt}]
 sweep: {default: true, antenna_group: low, centers_hz: [137.5e6], rates_hz: [2.0e6]}
 
 source: "NOAA KLM User's Guide (APT: 137.1 / 137.62 / 137.9125 MHz, FM +-17 kHz of a 2400 Hz AM subcarrier, ~34 kHz wide, during 10-15 min passes; off the air since the 2025 POES decommissioning, NESDIS); Meteor-M LRPT (137.1 / 137.9 MHz, QPSK or OQPSK 72 ksym/s, or OQPSK 80 ksym/s, ~110-120 kHz occupied, 150 kHz in OSCAR); Orbcomm FCC filings (137.2-137.8 MHz downlinks, SDPSK 4800 bps)"

@@ -34,7 +34,7 @@ def decode(handoff: dict, fc: float) -> DemodResult:
         d.n_tried += new
         p = fec.psdu(h["bits"], h["phr"]["whitened"])
         n = h["phr"]["fcs_bits"]
-        if not fec.fcs_ok(p, n):
+        if len(set(p)) <= 1 or not fec.fcs_ok(p, n):           # the CRC-16 starts from zero and holds on octets of zero
             continue
         d.n_ok += new
         events.append(s2.frame_event(st, r, h, fc, kind="FCS", bits=float(n)))

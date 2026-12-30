@@ -2,7 +2,7 @@
 them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
 entry.
 
-Expected, on the 258 captures (189 of the corrected library and, since waves 3C to 3H, 15 + 15 + 21 + 3 + 6 + 9 made from test transmitters by `synth_more`, which the pre-ladder file does not hold; seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
+Expected, on the 300 captures (189 of the corrected library and, since waves 3C to 3J and the burst of 2026-12-27, 15 + 15 + 21 + 3 + 6 + 9 + 39 + 3 made from test transmitters by `synth_more`, which the pre-ladder file does not hold; seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
 every track equal tests/data/lut_synth_regions_corrected.csv (the pre-ladder run of the corrected library: SDW summary
 of every track; entry, verified and contradicting fields of the tracks without a stage-2/3 result in either run),
 every track equals the evidence-ladder baseline tests/data/lut_synth_regions_ladder.csv (label, level, confidence,
@@ -190,7 +190,7 @@ RESULT_COLUMNS = ["capture", "entry", "estimate", "status", "level", "confidence
 
 @pytest.fixture(scope="session")
 def synth_dir(tmp_path_factory) -> Path:
-    """The 258-capture generation (seed 1, 3 draws: 189 of the corrected library and, since waves 3C to 3H, 69 of `synth_more`): $NACW_SYNTH_DIR, else made once per
+    """The 300-capture generation (seed 1, 3 draws: 189 of the corrected library and, since waves 3C to 3J, 111 of `synth_more`): $NACW_SYNTH_DIR, else made once per
     session (the three measurement engines below share it)."""
     pinned = read_rows(DATA / "lut_synthetic_rows_ladder.csv")
     reuse = os.environ.get("NACW_SYNTH_DIR")

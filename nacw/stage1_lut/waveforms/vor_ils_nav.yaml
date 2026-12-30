@@ -23,6 +23,9 @@ variants:
   - {id: vor, suffix: VOR, descriptor: {spectral: {am_tones_hz: [30.0, 9960.0]}}}
   - {id: ils, suffix: ILS, descriptor: {spectral: {am_tones_hz: [90.0, 150.0]}}}
 requires: [bandwidth, temporal]
+
+waveforms: [vor, ils_localizer]      # the channel says which: odd tenths of a megahertz from 108.1 to 111.95 are localizers, all others VORs (AIM 1-1-9)
+
 notes: AM carrier with 30 Hz / 9960 Hz FM subcarrier (VOR) and 90/150 Hz tones (ILS); continuous. GBAS VDB D8PSK bursts share the band.
 
 synth: {kind: am_tones, tones_hz: [30.0, 9960.0, 1020.0], depth: [0.3, 0.3, 0.1]}

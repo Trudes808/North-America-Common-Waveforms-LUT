@@ -101,11 +101,14 @@ def ltf_symbol(xp=None):
 LTF_SYMBOL = _times()[2]
 
 
-def pilots(n_sym: int, first: int = 0, xp=None):
+def pilots(n_sym: int, first: int = 0, xp=None, rotate: bool = False):
     """Pilot values of n_sym consecutive OFDM symbols starting at polarity index `first` (p_0 is the L-SIG
-    symbol): (n_sym, 4) float32 = p_{(first + i) mod 127} x (1, 1, 1, -1) on PILOT_BINS."""
+    symbol): (n_sym, 4) float32 = p_{(first + i) mod 127} x (1, 1, 1, -1) on PILOT_BINS. `rotate`: the DATA symbols of
+    HT and VHT, one stream, 20 MHz: in symbol i the four values are turned by i places, so pilot j has base value
+    (i + j) mod 4 (802.11-2020 19.3.11.10, 21.3.10.10)."""
     idx = (int(first) + np.arange(int(n_sym))) % 127
-    v = (PILOT_POLARITY[idx].astype(np.float32)[:, None] * PILOT_BASE[None, :]).astype(np.float32)
+    turn = (np.arange(int(n_sym))[:, None] * int(rotate) + np.arange(4)) % 4
+    v = (PILOT_POLARITY[idx].astype(np.float32)[:, None] * PILOT_BASE[turn]).astype(np.float32)
     X = ns(xp)
     return v if X is np else X.asarray(v)
 

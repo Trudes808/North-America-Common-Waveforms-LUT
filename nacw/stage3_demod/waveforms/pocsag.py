@@ -29,6 +29,8 @@ Events (phase 5F): one per codeword that passes (11 bits), over its 32 bits, on 
 = its batch, stats["check_tries"] = n_b, and the batch's sync term (log10_p) on its first passing codeword only;
 search = {"tried": the codewords read, "windows": N}; check_events: the joint form per batch (joint_packets) with the
 two-codeword / 16-bit rule, for the whole band and any subset alike.
+Copies (2026-12-27): a codeword that comes again (the idle word fills a transmission) is one check, however often it passes; n_b and "tried" stay the
+codewords read, copies included, so that no figure rises.
 Payload: POCSAG has no encryption indicator; message content is not decoded -> Payload.UNKNOWN, encryption "no
 indicator in the protocol; message content not retained".
 Legacy defect fixed here: the old decoder kept the best of every (segment, rate, phase, polarity) hypothesis by its
@@ -44,7 +46,7 @@ import numpy as np
 
 from ...core.dsp import fsk_rows as fr
 from ...core.fec.bch import BCH3121_GEN, bch3121_check_batch
-from ...core.events import span_event
+from ...core.events import distinct_checks, span_event
 from ...core.joint_packets import joint_packets
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import pocsag as s2
@@ -108,7 +110,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
                 continue
             n_batches += 1
             bits = ((row[: 32 * n_full] > 0) ^ c["inverted"]).astype(np.uint8).reshape(n_full, 32)
-            b_events, n_b = [], 0                 # this batch's passing codewords, the codewords read in it
+            b_events, b_words, n_b = [], [], 0           # this batch's passing codewords, their words, the codewords read in it
             good = bch3121_check_batch(bits)
             for j, cw in enumerate(_words(bits)):
                 cw = int(cw)
@@ -121,6 +123,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
                     continue
                 n_ok += 1
                 c_ok += 1
+                b_words.append(cw)
                 a = (starts[b] + 32 * j) * sps + ph
                 b_events.append(span_event(a / fe.fs, min(a + 32 * sps, max(int(fe.n), a + 1)) / fe.fs, f_c, s2.OCCUPIED_HZ,
                                            "codeword", bits=CODEWORD_BITS))
@@ -134,7 +137,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
                     addrs[(ric, func)] = addrs.get((ric, func), 0) + 1
             for i, e in enumerate(b_events):      # one packet: its group, its n_b, its sync term on the first only
                 e.group = n_batches
-                e.stats = {"check_tries": n_b, "sync": "anchor" if b == 0 else "follow"}
+                e.stats = {"check_tries": n_b, "sync": "anchor" if b == 0 else "follow", "word": hash(b_words[i])}
                 if i == 0:
                     e.log10_p = ANCHOR_LOG10_P if b == 0 else FOLLOW_LOG10_P
             events.extend(b_events)
@@ -191,10 +194,11 @@ class Pocsag(fr.DeviceDemodRows, Demodulator):
 
     def check_events(self, events, search):
         """The joint form over these codewords grouped by batch (core.joint_packets: per batch 11 j - log2 C(n_b, j)
-        and its sync term once, net of log2 C(N, batches), N = search["windows"]); ok with at least OK_MIN_CODEWORDS
-        of them and OK_MIN_BITS."""
+        and its sync term once, net of log2 C(N, batches), N = search["windows"]), equal codewords once
+        (core.events.distinct_checks); ok with at least OK_MIN_CODEWORDS different ones and OK_MIN_BITS."""
         if not events:
             return 0.0, False, False
+        events = distinct_checks(events, lambda e: e.group)
         bits = joint_packets(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, len(events) >= OK_MIN_CODEWORDS and bits >= OK_MIN_BITS, False
 

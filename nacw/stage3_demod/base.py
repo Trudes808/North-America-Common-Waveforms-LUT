@@ -1,5 +1,10 @@
 """Stage 3, demodulation and decode: the proof.
 
+What CONFIRMED says: at least 24 bits jointly from the structure stage 2 located (a sync word, reference symbols, a preamble) and a
+check of demodulated bits, net of everything tried, of which the check alone gives at least 12, in most waveforms 16 or more. It does not
+say that the demodulated check alone has 24: cv2x_pc5 and zwave_lr_912 (16), packet_9600_g3ruh and aprs_ax25_1200 (13 to 16) reach the 24 with
+the term of the packet they are part of (the joint form below), as bluetooth_le does in a long look (22.4).
+
 A demodulator recovers the bits of one waveform and decodes everything that is open: identities, system
 information, addresses, message types. It ends in an integrity check that noise cannot pass (CRC, BCH,
 Reed-Solomon, a parity structure, a repeated identity); when that passes, the identification is certain and

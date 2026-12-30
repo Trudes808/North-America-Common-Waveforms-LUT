@@ -3,16 +3,16 @@ I've extended `tools/plot_spectrograms.py`, added its tests and made the four fi
 The work is committed as `e526517` on `plots-stage-lanes` (not pushed). The 5 new tests pass, and the fast suite gives 1571 passed, 1015 deselected (6 min). I opened every final figure. All runs used the GPU engine with `--attempt-decode --no-write`, writing only to scratch.
 
 **Files**
-- Tool: `/home/sat3737/Documents/NACW-LUT-plots/tools/plot_spectrograms.py`
-- Renderer: `/home/sat3737/Documents/NACW-LUT-plots/tools/plot_overlays.py`. I split it into shared parts that both tools use. Its own output and the old figure style are pixel-identical to before.
-- Tests: `/home/sat3737/Documents/NACW-LUT-plots/tests/test_tools_plot_spectrograms.py`
+- Tool: `<worktrees>/NACW-LUT-plots/tools/plot_spectrograms.py`
+- Renderer: `<worktrees>/NACW-LUT-plots/tools/plot_overlays.py`. I split it into shared parts that both tools use. Its own output and the old figure style are pixel-identical to before.
+- Tests: `<worktrees>/NACW-LUT-plots/tests/test_tools_plot_spectrograms.py`
 - Figures:
-  - `/home/sat3737/Documents/NACW-LUT-plots/docs/figures/stages_file_stress.jpg`
-  - `/home/sat3737/Documents/NACW-LUT-plots/docs/figures/stages_file_sweep.jpg`
-  - `/home/sat3737/Documents/NACW-LUT-plots/docs/figures/stages_file_wave2.jpg`
-  - `/home/sat3737/Documents/NACW-LUT-plots/docs/figures/stages_live.jpg`
-- Single-panel PNGs: `/tmp/claude-1072903897/s/319337503655/scratchpad/plots/final/A/`, `/tmp/claude-1072903897/s/319337503655/scratchpad/plots/final/B/`, `/tmp/claude-1072903897/s/319337503655/scratchpad/plots/final/C/`, `/tmp/claude-1072903897/s/319337503655/scratchpad/plots/final/D/`
-- Reports, ledgers and run/render scripts: `/tmp/claude-1072903897/s/319337503655/scratchpad/plots/runs/` and `/tmp/claude-1072903897/s/319337503655/scratchpad/plots/` (`run_A.sh`, `run_BC.sh`, `run_BC2.sh`, `run_D.sh`, `render_ABC.sh`, `render_D.sh`)
+  - `<worktrees>/NACW-LUT-plots/docs/figures/stages_file_stress.jpg`
+  - `<worktrees>/NACW-LUT-plots/docs/figures/stages_file_sweep.jpg`
+  - `<worktrees>/NACW-LUT-plots/docs/figures/stages_file_wave2.jpg`
+  - `<worktrees>/NACW-LUT-plots/docs/figures/stages_live.jpg`
+- Single-panel PNGs: `<scratchpad>/plots/final/A/`, `<scratchpad>/plots/final/B/`, `<scratchpad>/plots/final/C/`, `<scratchpad>/plots/final/D/`
+- Reports, ledgers and run/render scripts: `<scratchpad>/plots/runs/` and `<scratchpad>/plots/` (`run_A.sh`, `run_BC.sh`, `run_BC2.sh`, `run_D.sh`, `render_ABC.sh`, `render_D.sh`)
 
 **Options added**
 - `--ledger <ledger.json | replay.json>`: live mode. `--report` is no longer required when this is given.

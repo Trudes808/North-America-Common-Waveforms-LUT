@@ -1,6 +1,6 @@
 # Phase 4A: the classifier behind ARGUS
 
-Branch `phase4a-argus-plugin` from `integration-11l` `a148f0d`, not pushed. 2026-12-23. Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p4a/`.
+Branch `phase4a-argus-plugin` from `integration-11l` `a148f0d`, not pushed. 2026-12-23. Scratch: `<scratchpad>/p4a/`.
 How to use it: `docs/ARGUS_BRIDGE.md`.
 
 ## In short

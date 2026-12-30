@@ -28,6 +28,7 @@ import numpy as np
 import pytest
 
 from nacw.core import registry
+from nacw.core.events import distinct
 from nacw.core.fec.rs import decode_bits
 from nacw.core.fec import uat_fec
 from nacw.pipeline.attribution import restrict_demod
@@ -201,7 +202,7 @@ def test_dect_stays_in_the_integrity_form():
     assert _bits_of(p) == pytest.approx(7.90, abs=0.01)
     n, tried = int(v.search["n"]), d.search["tried"]
     assert math.log2(n) > _bits_of(p)
-    ev = [replace(e, log10_p=p, stats={**e.stats, "check_tries": 2}) for e in d.events]
+    ev = [replace(e, log10_p=p, stats={**e.stats, "check_tries": 2}) for e in distinct(d.events)]             # equal A-fields are one check
     assert all(check_term(e) < JOINT_MIN_CHECK_BITS for e in ev)
     assert joint_from(ev, n, tried) == pytest.approx(d.integrity_bits)                # the floor: no sync credit
     joint_one = 16.0 - 1.0 + _bits_of(p) - math.log2(n)                                 # without it: lower

@@ -1,7 +1,7 @@
 # Phase 17V: "verified" against signals that are neither noise nor the waveform
 
 Branch `phase17v-verifier-bounds`, rebased on `main` `a2ea4fa` (17A merged). Not pushed. 2026-12-24. Code and pins: `ace5a1e`; the commit after it holds this report only. Pins that changed: `tests/data/phase17v_changes.md`.
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p17v/` (`<s>` below). Before: the audit's own files, `p16f/`, and the 61 wide looks run whole on `main` `a2ea4fa`, `<s>/lmain`.
+Scratch: `<scratchpad>/p17v/` (`<s>` below). Before: the audit's own files, `p16f/`, and the 61 wide looks run whole on `main` `a2ea4fa`, `<s>/lmain`.
 
 ## What "verified" means now
 

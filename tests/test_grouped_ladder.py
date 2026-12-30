@@ -15,7 +15,7 @@ import pytest
 from nacw import cli
 from nacw.core import registry, stage_engine
 from nacw.core.capture import SnippetSource
-from nacw.core.types import Emission, VerifyResult
+from nacw.core.types import Emission, Level, VerifyResult
 from nacw.pipeline import cascade, grouped
 
 
@@ -160,9 +160,10 @@ def _close(r1, r2):
 @pytest.mark.gpu
 @pytest.mark.parametrize("wid", ["atsc_tv", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio", "eas_same_afsk",
                                  "p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
-                                 "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven", "acars_vhf", "air_band_voice", "dme",
+                                 "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven", "neptune_r900", "itron_idm", "zwave_lr_912", "acars_vhf", "air_band_voice", "dme",
                                  "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975", "uat_978_ground_uplink",
-                                 "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar"])
+                                 "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar",
+                                 "dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "wifi_ofdm_5mhz", "expresslrs_2g4", "expresslrs_900", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "vhf_dsc_ch70", "packet_9600_g3ruh"])
 def test_run_stages_many_on_the_device_equals_each_emission_alone(wid):
     """Phase 8F3: on the device engine one many-emission call (native batches of the broadcast and, phase 8F5/6,
     the narrowband waveforms) gives each
@@ -174,7 +175,11 @@ def test_run_stages_many_on_the_device_equals_each_emission_alone(wid):
     with stage_engine.engine("device"):
         many = grouped.run_stages_many(wid, _emissions(wid, 5))
         alone = [cascade.run_stages(wid, em) for em in _emissions(wid, 5)]
-    assert any(v is not None and v.verified for v, _ in alone)
+    # an id whose evidence carries a best guess only (ceiling candidate, 2026-12-28: ExpressLRS) is compared on what it found
+    if registry.verifier(wid).ceiling == Level.CANDIDATE:
+        assert any(v is not None and v.attempted and v.events for v, _ in alone) and not any(v is not None and v.verified for v, _ in alone)
+    else:
+        assert any(v is not None and v.verified for v, _ in alone)
     for (v1, d1), (v2, d2) in zip(many, alone):
         _close(v1, v2)
         _close(d1, d2)

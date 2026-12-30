@@ -81,4 +81,4 @@ The only commit after `c4b956c` is the warning-only `4403ffc`.
 - I did not re-run the benchmark, as you asked.
 - For your Bluetooth reconciliation: the 2.4 GHz rows of `real_regions_ladder.csv` that package changes include tracks 258/261 of the 100 MSps capture. If their `verified_by` text changes, update the two entries in `KNOWN_BATCH_DIFFS` in `tests/test_real_captures.py` (or drop them under (b)).
 
-Logs are in `/tmp/claude-1072903897/s/319337503655/scratchpad/phase1b/acc5/` (`fast_head.log`, `negative_sets.log`, `slow_cpu.log`, `slow_gpu.log`, `data_cpu.log`, `data_gpu.log`). The item-3 comparison is in `acc4/item3_{main,branch}_{cpu,gpu}.log`. The full 100 MSps diff lists are in `acc4/diff2_100msps_{cupy,numpy}`.
+Logs are in `<scratchpad>/phase1b/acc5/` (`fast_head.log`, `negative_sets.log`, `slow_cpu.log`, `slow_gpu.log`, `data_cpu.log`, `data_gpu.log`). The item-3 comparison is in `acc4/item3_{main,branch}_{cpu,gpu}.log`. The full 100 MSps diff lists are in `acc4/diff2_100msps_{cupy,numpy}`.

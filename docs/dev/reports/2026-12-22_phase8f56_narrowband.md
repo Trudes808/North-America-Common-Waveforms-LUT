@@ -1,11 +1,11 @@
 ## Phase 8F5/6 report: the narrowband waveforms on GPU pathways (p25_phase1, dmr, pocsag, flex, dect, itron_ert, uat_978, mode_s_adsb_1090, ieee802154_oqpsk, lora_us915)
 
-**Where the work is.** Branch `phase8f56-narrowband` in `/home/sat3737/Documents/NACW-LUT-phase8f56-narrowband`, from `main`
+**Where the work is.** Branch `phase8f56-narrowband` in `<worktrees>/NACW-LUT-phase8f56-narrowband`, from `main`
 `a1c7d07`. `main` moved three times while I worked and is merged each time: `69ea665` (wave 3B), `8c28b9a` (Wi-Fi) and `828ab92`
 (NB-IoT). The only conflicts were in the native lists of `tests/test_stage_rows.py`, resolved by union. My code has not changed since
 `ada2a41`, before the merges, and the merges did not touch it. **The timing tables below were taken on `a1c7d07` and `ada2a41`, not on the
 merged tree**; the suites and the wide-capture runs are on the merged tree. Not pushed; `main` and the other worktrees were not touched. I did the work myself (no sub-agents). Scratch:
-`/tmp/claude-1072903897/s/319337503655/scratchpad/p8f56/` (written `p8f56/`). "Before" is `a1c7d07` exported to
+`<scratchpad>/p8f56/` (written `p8f56/`). "Before" is `a1c7d07` exported to
 `p8f56/before_tree`. No pinned file changed and nothing was re-pinned.
 
 ### Before / after

@@ -1,6 +1,6 @@
 ## Phase 6B report: in file mode, every detector box now gets its own label and level
 
-Worktree `/home/sat3737/Documents/NACW-LUT-phase6b-box-labels`, branch `phase6b-box-labels`, HEAD **fb11461**. That is 10 commits on top of `main` at 5b4afcd. `main` had not moved when I re-pinned, so `git merge main` was a no-op ("Already up to date"). Nothing is pushed and nothing of mine is still running.
+Worktree `<worktrees>/NACW-LUT-phase6b-box-labels`, branch `phase6b-box-labels`, HEAD **fb11461**. That is 10 commits on top of `main` at 5b4afcd. `main` had not moved when I re-pinned, so `git merge main` was a no-op ("Already up to date"). Nothing is pushed and nothing of mine is still running.
 
 All three engines pass with zero fallbacks. No track row changed: the new box columns are the only re-pinned cells. One part of the brief cannot hold under the codebase's rules (a box holding one CRC-valid BLE packet is verified, not confirmed; see section 7). The GPU-marked fast tests did not run (section 4).
 
@@ -10,7 +10,7 @@ All three engines pass with zero fallbacks. No track row changed: the new box co
 - **After:** each box's own label, as written to `lut_boxes.csv`.
 - **Counts:** confirmed / verified / candidate / unlabelled.
 - **How:** how the after-labels were reached.
-- **Runs:** batch-numpy, `--attempt-decode`, run dirs in `/tmp/claude-1072903897/s/319337503655/scratchpad/p6b/runs/final/`. The table for the stress captures is also pinned as `tests/data/box_labels_changes.md`.
+- **Runs:** batch-numpy, `--attempt-decode`, run dirs in `<scratchpad>/p6b/runs/final/`. The table for the stress captures is also pinned as `tests/data/box_labels_changes.md`.
 
 | capture | boxes | before | after | how (after) |
 |---|---|---|---|---|
@@ -65,7 +65,7 @@ By panel:
 - **LMR UHF 450:** six DMR repeater boxes drop to green.
 - **Wave-2 set:** the LMR 800 parent boxes stay yellow, because split sub-channel results do not label boxes (section 8). Wi-Fi UNII-2e: 17 boxes confirmed, 45 yellow HE estimates.
 
-Single-panel PNGs are in `/tmp/claude-1072903897/s/319337503655/scratchpad/p6b/figs/{A,B,C}/`. No identities appear in any figure.
+Single-panel PNGs are in `<scratchpad>/p6b/figs/{A,B,C}/`. No identities appear in any figure.
 
 ### 3. Design (`nacw/pipeline/boxes.py`)
 
@@ -213,7 +213,7 @@ Box attribution over the nine captures takes 0.45 s in all; 0.25 s of that is th
   - `cascade.py`: in `_stages_cached`, keep 6G's channel key and SNR change together with my `pool`/`role` arguments and the `pool.add` call.
   - `real_regions_ladder.csv`: take 6G's rows, re-run the 100 MSps capture on the merged tree, then run `python -m tools.evaluate_box_labels --runs <run> --write-pinned`. That re-appends the box columns and rewrites that capture's box summary.
 
-**Scratch** (`/tmp/claude-1072903897/s/319337503655/scratchpad/p6b/`):
+**Scratch** (`<scratchpad>/p6b/`):
 - `DESIGN.md`
 - `runs/final/` (all the runs used for counts and figures)
 - `runs/synth_numpy/`
@@ -228,7 +228,7 @@ Box attribution over the nine captures takes 0.45 s in all; 0.25 s of that is th
 
 Branch `phase6b-box-labels`, merged with `main` 60f76e4 (phases 6G and 7S) before the final re-pin; every number below
 is from the merged tree. Runs: legacy stage-1 engine (the engine the baselines are pinned with), NumPy,
-`--attempt-decode --no-write`, run dirs `/tmp/claude-1072903897/s/319337503655/scratchpad/p6b2/runs_m/`.
+`--attempt-decode --no-write`, run dirs `<scratchpad>/p6b2/runs_m/`.
 
 ### R2.1 Boxes and tracks confirmed, before and after
 
@@ -490,7 +490,7 @@ their changes and their stage-test patches, and re-ran their tests and every sui
 
 Branch `phase6b-box-labels`, merged with `main` 2581269 (phase 7S round 2) and then ed2c20c (plan only) before the final
 runs. Every number below comes from the final tree (3059daa plus the re-pin):
-- runs: legacy stage-1 engine, NumPy, `--attempt-decode --no-write`, in `/tmp/claude-1072903897/s/319337503655/scratchpad/p6b3/runs_final/`;
+- runs: legacy stage-1 engine, NumPy, `--attempt-decode --no-write`, in `<scratchpad>/p6b3/runs_final/`;
 - round 2: its own final runs (`.../p6b2/runs_m/`), the ones round 2's re-pin was made from.
 
 The session was cut twice this round. Each time I re-ran the runs from scratch on the committed tree, and the decode

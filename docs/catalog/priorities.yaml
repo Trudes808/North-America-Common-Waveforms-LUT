@@ -69,6 +69,11 @@ moved_by_hand: # rule result overridden after review; `rule` is what the rule ga
   remote_id_astm_f3411: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone Remote ID"}
   dji_ocusync_link: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links"}
   drone_wifi_link: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  dji_lightbridge_link: {rule: 4, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  wfb_broadcast_video: {rule: 4, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  wifi_ofdm_5mhz: {rule: 4, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  uas_proprietary_ofdm_links: {rule: 6, wave: 6, why: "no public description (wave 3J)"}
+  mlrs_lora: {rule: 4, wave: 4, why: "PLAN section 5 wave 4: drone links (RC control)"}
   analog_video_fpv: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links"}
   expresslrs_2g4: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links (RC control)"}
   cospas_sarsat_406_fgb: {rule: 3, wave: 5, why: "PLAN section 5 wave 5 names Cospas-Sarsat beacons (a ground transmitter of a satellite system)"}
@@ -85,7 +90,7 @@ waves:
   opensky: 0   # 03; off the air (rule 6)
   gsm_legacy: 0   # 04; off the air (rule 4)
   umts_wcdma_legacy: 0   # 04; off the air (rule 4)
-  dsrc_80211p: 0   # 04; off the air (rule 4)
+  dsrc_80211p: 0   # 04; off the air (rule 4); built all the same on 2026-12-27 (test tracks, testbeds, units not yet taken down)
   omnipod_eros_433: 0   # 06; off the air (rule 4)
   # ---- wave 1: exists today, becomes three-stage
   fm_broadcast: 1   # 01; rule: a decoder exists today
@@ -285,6 +290,7 @@ waves:
   baby_monitor_analog_av_sender: 4   # 05; rule: rare, below the noise or at few site types
   cordless_phone_legacy: 4   # 05; rule: rare, below the noise or at few site types
   ieee802154_subghz_915: 4   # 05; rule: rare, below the noise or at few site types
+  mlrs_lora: 4   # 05; moved by hand from rule 4
   wifi_halow_80211ah: 4   # 05; rule: rare, below the noise or at few site types
   dect_nr_plus: 4   # 05; rule: rare, below the noise or at few site types
   upcs_1g9_pro_audio_intercom: 4   # 05; rule: rare, below the noise or at few site types
@@ -293,6 +299,7 @@ waves:
   analog_video_fpv: 4   # 05; moved by hand from rule 3
   ble_esl_pawr: 4   # 05; rule: rare, below the noise or at few site types
   ble_le_audio_auracast: 4   # 05; rule: rare, below the noise or at few site types
+  dji_lightbridge_link: 4   # 05; moved by hand from rule 4
   dji_ocusync_link: 4   # 05; moved by hand from rule 3
   dji_wifi_droneid_legacy: 4   # 05; rule: rare, below the noise or at few site types
   drone_wifi_link: 4   # 05; moved by hand from rule 3
@@ -302,6 +309,8 @@ waves:
   rc_2g4_fhss_gfsk: 4   # 05; rule: rare, below the noise or at few site types
   remote_id_astm_f3411: 4   # 05; moved by hand from rule 3
   spektrum_dsm_2g4: 4   # 05; rule: rare, below the noise or at few site types
+  wfb_broadcast_video: 4   # 05; moved by hand from rule 4
+  wifi_ofdm_5mhz: 4   # 05; moved by hand from rule 4
   xbox_wireless_gip_80211: 4   # 05; rule: rare, below the noise or at few site types
   hf_rfid_nfc_13_56: 4   # 06; rule: rare, below the noise or at few site types
   toy_rc_27_49mhz: 4   # 06; rule: rare, below the noise or at few site types
@@ -431,6 +440,7 @@ waves:
   esl_2g4_proprietary_retail: 6   # 05; rule: no sync word, no integrity check, no analog content
   gaming_audio_2g4_proprietary: 6   # 05; rule: no sync word, no integrity check, no analog content
   microwave_oven: 6   # 05; rule: unintentional emitter, leakage, jammer or booster
+  uas_proprietary_ofdm_links: 6   # 05; moved by hand from rule 6
   wireless_intercom_2g4_5g: 6   # 05; rule: no sync word, no integrity check, no analog content
   wireless_mic_2g4_digital: 6   # 05; rule: no sync word, no integrity check, no analog content
   whdi_5g_wireless_hdmi: 6   # 05; rule: no sync word, no integrity check, no analog content

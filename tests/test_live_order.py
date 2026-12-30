@@ -18,6 +18,7 @@ from nacw.integrations.argus.messages import SnippetBatchMessage
 from nacw.integrations.argus.stream import SnippetStream
 from nacw.pipeline.ledger import Params
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig, WindowSource
+from tests._clock import Clock
 from tests._argus import cut_frames, noise, snip
 from tests.test_live_scenario import BIN, FC, FS, band_a
 
@@ -43,7 +44,8 @@ def same(x, y, backend: str) -> bool:
 
 
 def play(library, frames, extra: str = ""):
-    """The loop on the frames; with `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
+    """The loop on the frames, and on after the last one until its work is done: how much of it a budget in seconds pays for is the machine's affair (a loop behind its budget has
+    labelled less so far, whatever is in the library), what it finds is not. `lp.behind`: it was in debt when the frames ended. With `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
     lp = StreamLoop(library, config=LiveConfig(split_wide=False, max_credit_s=1e6), center_hz=FC)
     for f, ss in frames.items():
         lp.feed(SnippetBatchMessage(ss, f))
@@ -52,7 +54,11 @@ def play(library, frames, extra: str = ""):
             v = registry.verifier(extra).verify(Emission(source=WindowSource(st, 0.0, st.newest / FS), f_lo=FC + 5e6, f_hi=FC + 5.02e6))
             assert not v.verified
         lp.work(3.0)
-    return lp, next(iter(lp.tuned.values())).src
+    lp.behind = lp.live.credit <= 0
+    for _ in range(100):
+        if not lp.live.step(1e6)["items"]:
+            return lp, next(iter(lp.tuned.values())).src
+    raise AssertionError("the backlog does not end")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -222,32 +228,82 @@ def crowd():
     return x, sorted(rows, key=lambda r: r[2])
 
 
+def said_of(library, frames, drop=()):
+    """The entries at verified or better and what every box is called, with the waveforms `drop` taken out of every record; and whether the
+    loop was behind its budget when the frames ended."""
+    import copy
+    lib = copy.deepcopy(library)
+    for e in lib["entries"]:
+        for k in ("waveforms", "coexist"):
+            if e.get(k):
+                e[k] = [w for w in e[k] if w not in drop]
+    lp, _ = play(lib, frames)
+    lp.changes()
+    return ([(v.waveform_id, v.level, v.channel) for v in sorted(lp.live.ledger.entries.values(), key=lambda v: (v.waveform_id, v.fc)) if v.level >= Level.VERIFIED],
+            [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()]), lp.behind
+
+
 @pytest.mark.parametrize("mode", ["frequency", "time_only"])
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_a_name_does_not_depend_on_waveforms_found_nowhere(library, crowd, backend, mode, monkeypatch):
     """One absent waveform, and all of them, taken out of every record: the boxes named at verified or better, their levels, bases and contents stay, and so do the entries."""
-    import copy
     monkeypatch.setenv("NACW_BACKEND", backend)
     x, rows = crowd
     fr = cut_frames(x, FS, FC, rows, mode)
-
-    def said(drop):
-        lib = copy.deepcopy(library)
-        for e in lib["entries"]:
-            for k in ("waveforms", "coexist"):
-                if e.get(k):
-                    e[k] = [w for w in e[k] if w not in drop]
-        lp, _ = play(lib, fr)
-        lp.changes()
-        return ([(v.waveform_id, v.level, v.channel) for v in sorted(lp.live.ledger.entries.values(), key=lambda v: (v.waveform_id, v.fc)) if v.level >= Level.VERIFIED],
-                [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()])
-    ref = said(())
+    ref, _ = said_of(library, fr)
     assert {e[0] for e in ref[0]} >= {"bluetooth_le", "ieee802154_oqpsk"} and not {e[0] for e in ref[0]} & set(ABSENT)
     assert sum(len(y) > 1 for y in ref[1]) > 30 and any("|" in y[0] for y in ref[1] if len(y) > 1)
-    assert said(ABSENT[:1]) == ref and said(ABSENT) == ref
+    assert said_of(library, fr, ABSENT[:1])[0] == ref and said_of(library, fr, ABSENT)[0] == ref
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_name_does_not_depend_on_how_busy_the_machine_is(library, crowd, backend, monkeypatch):
+    """The same frames on a machine that keeps up and on two that fall behind: the searches come frames late, and in between waveforms that are nowhere are searched for or
+    not. The names are the same. (Before 2026-12-27 a late search read later signal: LE advertising under 802.15.4 frames, verified there and never confirmed.)"""
+    import time
+    monkeypatch.setenv("NACW_BACKEND", backend)
+    x, rows = crowd
+    fr = cut_frames(x, FS, FC, rows, "frequency")
+
+    def at(step, drop=()):
+        with monkeypatch.context() as m:
+            m.setattr(time, "perf_counter", Clock(step))
+            return said_of(library, fr, drop)
+    ref, behind = at(1e-6)
+    assert not behind and ("bluetooth_le", Level.CONFIRMED) in {e[:2] for e in ref[0]}
+    for step, drop in ((0.3, ()), (0.5, ()), (0.5, ABSENT)):
+        got, behind = at(step, drop)
+        assert behind and got == ref, (step, drop)
+
+
+def test_a_late_search_reads_the_signal_it_was_due_on(library):
+    """Channel searches by the clock of the stream (Intake._sweep_window): the same window at once and any number of frames later; past the IQ horizon the first that is whole."""
+    from nacw.pipeline.intake import _key
+    live = LiveClassifier(library, config=LiveConfig(iq_horizon_s=1.0, emitters=False, guesses=False))
+    src = SimpleNamespace(rate=20e6, fc=2426e6, duration=1e3)
+    key, at_once, late = _key("bluetooth_le", 2426e6), None, []
+    for k in range(1, 61):
+        t = 0.05 * k
+        live.submit([Detection(2425e6, 2427e6, t - 0.02, 1e-3, src, 0.0, frame=k, bin_hz=2e4, row_s=1e-4, frame_s=0.05, look="x", rate=20e6, fc_cap=2426e6)], t, "x")
+        win = live._sweep_window(live._chan[key])
+        if win is not None and at_once is None:
+            at_once = win
+        if win is not None:
+            late.append((t, win))
+    assert at_once[1:3] == pytest.approx((0.0, 0.1))
+    assert all(w[1:3] == at_once[1:3] for t, w in late if t < 1.0)
+    gone = [(t, w) for t, w in late if t > 1.05]
+    assert len(gone) > 30 and all(w[1] >= t - 1.0 - 1e-9 and w[2] - w[1] == pytest.approx(0.1) and w[2] <= t for t, w in gone)
 
 
 # ------------------------------------------------------------------------------------------------ an id more in the library (wave 3H, live loop)
+def later_ids(library) -> tuple:
+    """Every id of the records that came after the ones boxes wait for were listed, coexisting ones and those the band's own search looks for included."""
+    from nacw.pipeline.beside import WAITED
+    before = WAITED | {"ble_beacons_trackers", "wifi_awdl_apple", "wifi_direct_nan", "wifi_ht_80211n"}
+    return tuple(sorted({w for e in library["entries"] for k in ("waveforms", "coexist") for w in e.get(k) or []} - before))
+
+
 WAVE_3H = ("nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven")
 
 
@@ -295,8 +351,8 @@ def bluetooth_only():
 @pytest.mark.parametrize("mode", ["frequency", "time_only"])
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_an_id_more_that_is_found_nowhere_changes_no_entry_and_no_box(library, bluetooth_only, backend, mode, monkeypatch):
-    """Bluetooth BR/EDR only. The library without wave 3H's three ids, with them, and with them in every record of the band: the same entries and the same boxes, best guesses and open ones included. (Before the repair the channel at
-    2422 MHz was not found: boxes that waited for the absent link were folded later, the count of the entry they went to was another one, and which boxes ask for a channel again hangs on that count.)"""
+    """Bluetooth BR/EDR only. The library without wave 3H's three ids, with them, and with them in every record of the band: the same entries and the same boxes, best guesses and open ones included. (Before the repair, and while a late search
+    read later signal, the channel at 2422 MHz was lost: boxes that waited for the absent link were folded later, the count of the entry they went to was another one, and which boxes ask for a channel again hangs on that count.)"""
     monkeypatch.setenv("NACW_BACKEND", backend)
     fr = cut_frames(bluetooth_only[0], FS, FC, bluetooth_only[1], mode)
 
@@ -305,12 +361,12 @@ def test_an_id_more_that_is_found_nowhere_changes_no_entry_and_no_box(library, b
         lp.changes()
         es = lp.live.ledger.entries.values()
         return ([(e.eid, e.waveform_id, e.level, e.label, e.channel, e.detections, e.state) for e in es], [(y.label, y.level, y.basis, y.waveform, y.contains) for y in lp.labels.values()]), lp
-    ref, _ = said(without(library, WAVE_3H))
-    assert ("bluetooth_classic", Level.CONFIRMED, 2422e6) in {(e[1], e[2], e[4] and e[4][0]) for e in ref[0]} and {e[1] for e in ref[0]} <= {"", "bluetooth_classic"}
+    ref, _ = said(without(library, later_ids(library)))
+    assert sum(e[1:3] == ("bluetooth_classic", Level.CONFIRMED) for e in ref[0]) >= 5 and {e[1] for e in ref[0]} <= {"", "bluetooth_classic"}
     for lib in (library, everywhere(library, WAVE_3H)):
         got, lp = said(lib)
         assert got == ref
-        assert {c.waveform for c in lp.live._chan.values() if c.n and c.waveform in lp.live._beside} == ({"nordic_esb_2g4_gfsk"} if lib is library else set(WAVE_3H[:2]))      # looked for (an oven's 24 MHz do not fit into this band)
+        assert {c.waveform for c in lp.live._chan.values() if c.n and c.waveform in lp.live._beside} >= ({"nordic_esb_2g4_gfsk"} if lib is library else set(WAVE_3H[:2]))      # looked for (an oven's 24 MHz do not fit into this band)
 
 
 @pytest.mark.parametrize("mode", ["frequency", "time_only"])
@@ -336,7 +392,7 @@ def test_an_id_more_that_is_there_is_found_beside_and_then_names_its_boxes(libra
         lp, _ = play(lib, cut_frames(x, FS, FC, sorted(rows, key=lambda r: r[2]), mode))
         lp.changes()
         return lp
-    a, b = said(rows + link, z, without(library, WAVE_3H)), said(rows + link, z, library)
+    a, b = said(rows + link, z, without(library, later_ids(library))), said(rows + link, z, library)
     held = lambda lp: {(e.waveform_id, e.channel[0]) for e in lp.live.ledger.entries.values() if e.level == Level.CONFIRMED}                       # noqa: E731
     assert held(b) - held(a) == {("nordic_esb_2g4_gfsk", 2424e6)} and held(a) - held(b) == set()
     of = lambda lp: {(round(v.t0_s, 6), v.f_lo_hz, v.f_hi_hz): v for v in lp.labels.values()}                                                      # noqa: E731
@@ -349,18 +405,89 @@ def test_an_id_more_that_is_there_is_found_beside_and_then_names_its_boxes(libra
 
 
 def test_which_waveforms_are_looked_for_beside_the_boxes(library):
-    """Those no list names: wave 3H's, and any id a record lists from now on. The records the loop works with do not list them; what a record says of coexisting waveforms stays."""
+    """Those no list names: every id that came later, and any a record lists from now on. The records the loop works with do not list them; what a record says of coexisting waveforms stays."""
     from nacw.pipeline import beside
     lib, aside = beside.split(library)
-    assert set(aside) == {"nordic_esb_2g4_gfsk", "microwave_oven"} and lib is not library
-    assert {w for e in lib["entries"] for w in e.get("waveforms") or []} == {w for e in library["entries"] for w in e.get("waveforms") or []} - set(aside)
+    from nacw.pipeline.live_emitters import EMIT
+    listed = {w for e in library["entries"] if e.get("kind") != "cross_track" for w in [*(e.get("waveforms") or []), *(e.get("coexist_rare") or [])]}
+    never = {"expresslrs_2g4", "wireless_mic_uhf"}                            # these reach candidate only, by design: nothing to search for
+    assert set(aside) == listed - beside.WAITED - set(EMIT) - never >= {"nordic_esb_2g4_gfsk", "microwave_oven", "gps_l1_ca"} and lib is not library
+    assert {w for e in lib["entries"] for w in e.get("waveforms") or []} == {w for e in library["entries"] for w in e.get("waveforms") or []} - set(aside) - never
+    assert "bluetooth_le_ext_adv" in aside
     assert [e.get("coexist") for e in lib["entries"]] == [e.get("coexist") for e in library["entries"]]
-    assert beside.split(lib) == (lib, {}) and beside.split(library, ("nordic_esb_2g4_gfsk", "microwave_oven"))[1] == {}
+    assert beside.split(lib)[1].keys() == {"bluetooth_le_ext_adv"} and "microwave_oven" not in beside.split(library, ("microwave_oven",))[1]
     assert set(LiveConfig().sweep_waveforms) <= beside.WAITED and all(registry.verifier(w) is not None for w in beside.WAITED)
     live = LiveClassifier(library)
     assert live._windows_of("microwave_oven") == pytest.approx((0.15, 0.4)) and live._windows_of("nordic_esb_2g4_gfsk") == LiveConfig().sweep_windows_s
     d = Detection(2423e6, 2425e6, 0.1, 3e-4, None, 0.0, bin_hz=BIN, row_s=1e-4, frame_s=0.02, look="x", rate=FS, fc_cap=FC)
-    assert live._library_of(d) is library and "nordic_esb_2g4_gfsk" not in live.sight(d).waveforms and live._aside(d).waveforms == ["nordic_esb_2g4_gfsk"]
+    assert live._library_of(d) is library and "nordic_esb_2g4_gfsk" not in live.sight(d).waveforms and "nordic_esb_2g4_gfsk" in live._aside(d).waveforms
     oven = [live._aside(Detection(f - 5e6, f + 5e6, 0.1, 8e-3, None, 0.0, bin_hz=BIN, row_s=1e-4, frame_s=0.02, look="x", rate=30e6, fc_cap=2450e6)).keys for f in (2441e6, 2450e6)]
+    oven = [[k for k in ks if k[0] == "microwave_oven"] for ks in oven]
     assert oven == [[("microwave_oven", 2447.3e6)], [("microwave_oven", 2450e6)]]      # it has no channels: its cut is moved into the look
     assert LiveClassifier(library, config=LiveConfig(sweeps=False)).library is library
+
+
+# ------------------------------------------------------------------------------------------------ late work (pipeline.due)
+@pytest.mark.parametrize("w,mode", [("motorola_type2_control", "frequency"), ("zwave_lr_912", "frequency"), ("zwave_lr_912", "time_only"), ("sensor_telemetry_433", "time_only"), ("nordic_esb_2g4_gfsk", "frequency")])
+def test_a_loop_that_falls_behind_ends_where_one_that_keeps_up_does(library, w, mode, monkeypatch):
+    """The band searches of land mobile, the meters and hoppers of 900 MHz, 433 MHz, 2.4 GHz: worked at once, and worked nearly all after the stream is over: the same entries and boxes."""
+    from tools import live_bands as B
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    cap = B.scene(library, w, 1.2)
+    a, b = B.play(cap, library, mode), B.play(cap, library, mode, step=0.02)
+    assert b["left"]["unmeasured"] + b["left"]["measured"] > 0 and len(B.entries(a)) >= 1
+    assert B.entries(a) == B.entries(b)
+    x, y = B.boxes(a), B.boxes(b)
+    assert x.keys() == y.keys() and [k for k in x if x[k][1] in ("verified", "confirmed") and x[k] != y[k]] == []
+
+
+def test_a_box_whose_signal_is_gone_says_so_and_is_not_measured(library):
+    from nacw.core.capture import SnippetSource
+    from nacw.pipeline.due import GONE
+    src = SnippetSource(noise(np.random.default_rng(1), int(2.0 * FS)), FS, FC)
+    live = LiveClassifier(library, config=LiveConfig(iq_horizon_s=0.3, emitters=False, guesses=False, split_wide=False, sweeps=False))
+    box = lambda t, k: Detection(FC - 0.2e6, FC + 0.2e6, t, 0.01, src, 0.0, "recording", k, BIN, 1e-4, 0.02, "x", FS, FC)                      # noqa: E731
+    live.submit([box(0.1, 0)], 0.12, "x")
+    live.submit([], 1.0, "x")                                                                                     # nothing was worked meanwhile
+    live.step(10.0)
+    e, = live.ledger.entries.values()
+    assert e.note == GONE and e.state == "pending" and e.stage == "unmeasured" and live.stats["measured"] == 0
+    live.submit([box(1.1, 5)], 1.12, "x")
+    live.step(10.0)
+    assert live.stats["measured"] == 1 and e.note != GONE
+
+
+def test_work_as_of_a_frame_sees_what_had_come(library):
+    live = LiveClassifier(library, config=LiveConfig(emitters=False, guesses=False, sweeps=False))
+    src = SimpleNamespace(rate=FS, fc=FC, duration=10.0)
+    for k in range(1, 8):
+        live.submit([Detection(FC - 1e5, FC + 1e5, 0.1 * k - 0.05, 0.01, src, 0.0, "recording", k, BIN, 1e-4, 0.02, "x", FS, FC)], 0.1 * k, "x")
+    e, = live.ledger.entries.values()
+    with live._at(0.3):
+        assert live.now == 0.3 and len(live._seen_of(e.eid)) == 3 and live._last_det.get(e.eid).frame == 3 and live._held_from() == pytest.approx(0.7 - 5.0)
+        with live._at(0.1):
+            assert len(live._seen_of(e.eid)) == 1
+        assert live.now == 0.3
+    assert live.now == pytest.approx(0.7) and live._last_det.get(e.eid).frame == 7 and live._measure_due(e.eid) == pytest.approx(0.1)
+    assert live._first_time(0.25, lambda: live.now > 0.45) == pytest.approx(0.5) and live._first_time(0.0, lambda: False) == live.now
+
+
+NEVER_VERIFIED = {"expresslrs_2g4", "expresslrs_900", "wireless_mic_uhf"}      # what their transmitters send reaches candidate only, in file mode too
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("part", range(6))
+def test_each_later_id_is_found_where_it_is_on_the_air_and_takes_nothing_where_it_is_not(library, part, monkeypatch):
+    """One made-up stream an id: its transmitter among the usual signals of its band. Alone, the usual signals are named as without all the later ids; with it, it is found."""
+    from tools import live_bands as B
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    later = B.later_ids(library)
+    ref = without(library, later)
+    for w in later[part::6]:
+        cap = B.scene(library, w, 1.2, present=False)
+        if cap["regions"]:
+            a, b = B.play(cap, ref), B.play(cap, library)
+            assert B.entries(a) == B.entries(b) and B.boxes(a) == B.boxes(b), w
+        if w not in NEVER_VERIFIED:
+            r = B.play(B.scene(library, w, 2.8 if w.startswith("radiosonde") else 1.6), library)
+            assert w in {e[0] for e in B.entries(r)}, w

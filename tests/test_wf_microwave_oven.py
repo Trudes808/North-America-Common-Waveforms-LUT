@@ -71,3 +71,17 @@ def test_an_oven_under_wi_fi_like_bursts():
         a, n = int(t * FS), int(rng.uniform(0.1e-3, 1e-3) * FS)
         x[a: a + n] += 0.3 * (rng.standard_normal(len(x[a: a + n])) + 1j * rng.standard_normal(len(x[a: a + n]))) / 1.4
     assert _run(x)[0].verified
+
+
+def test_a_sensor_that_sweeps_at_the_mains_rate_is_not_told_from_an_oven():
+    """A declared limit (the audit of 2026-12-28, finding 6): one sweep of 3 MHz in 4 ms per frame, 60 frames a second, verifies, and never more; at 50 a second nothing does."""
+    fs = 30.72e6
+    t = np.arange(int(0.15 * fs)) / fs
+    for rate, verified in ((60.0, True), (50.0, False)):
+        u = np.mod(t - 2e-3, 1 / rate)
+        on = (u < 4e-3) & (t > 2e-3)
+        x = np.where(on, np.exp(2j * np.pi * np.cumsum(np.where(on, 3e6 * (np.abs(2 * u / 4e-3 - 1) - 0.5), 0.0)) / fs), 0).astype(np.complex64)
+        c = Case(add_noise(x, fs, 1.5e6, 25.0, np.random.default_rng(0)), fs, 2447e6, 5e6)
+        v = registry.verifier(WID).verify(emission(c))
+        assert v.verified == verified and (not verified or v.log10_pfa >= -8.0), v.evidence
+        assert ladder(0.5, v, registry.demodulator(WID).demod(emission(c), v))[0] <= Level.VERIFIED

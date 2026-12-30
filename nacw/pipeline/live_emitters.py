@@ -38,36 +38,48 @@ from ..core.capture import CaptureIQ
 from ..core.channelizer import CHUNK, HOP, Channelizer
 from ..core.types import Classification, Emission, Level, StageRow
 from .emitters import (ALWAYS, BAND, CUT, FM_SKIRT_DB, FM_SKIRT_HZ, HOW_AVERAGED, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
-                       MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, RASTER, SWING_HZ, Cover, Emitter, Spectrum, _clip_to_band, _judge, _nr_apart, explain,
+                       MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, PULSED, RASTER, SWING_HZ, Cover, Emitter, Spectrum, _clip_to_band, _judge, _nr_apart, explain,
                        fm_peak, narrow_peaks)
+from .due import REMEMBER
 from .fm_programme import programme_correlation, verdict
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 
 CELLS = ("lte_downlink", "nr_fr1_dl")
-EMIT = tuple(RASTER) + PEAKS + CELLS                      # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
-BY_BAND = set(RASTER) | set(CELLS)                       # their channels are the band's: a box never asks for one of its own
-WINDOWS = {"fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "atsc3_tv": (0.1, 0.5), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
+FIXED = {w: PULSED[w] for w in ('vhf_dsc_ch70',)}          # seldom bursts on channels of their own: a box over one asks for it (_emit_fixed), however short it is
+FIXED_COVERED = ("cv2x_pc5",)                             # fixed channels wide enough for boxes to cover: asked for from the covered columns (_emit_list), by any part of the channel; a box in columns not covered still asks for its own
+EMIT = tuple(RASTER) + PEAKS + CELLS + tuple(FIXED) + FIXED_COVERED     # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
+BY_BAND = set(RASTER) | set(CELLS) | set(FIXED)                       # their channels are the band's: a box never asks for one of its own
+WINDOWS = {"iridium": (0.25, 1.0), "fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "atsc3_tv": (0.1, 0.5), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
            "dmr": (0.25, 0.5, 1.0), "nxdn": (0.25, 0.5, 1.0), "p25_phase1_lsm": (0.25, 0.5, 1.0), "ysf_c4fm": (0.25, 0.5, 1.0),
-           "dstar": (0.5, 1.0), "aprs_ax25_1200": (0.5, 1.0), "ais": (0.25, 1.0), "lmr_analog_nbfm": (0.75, 1.0), "p25_phase2_tdma_outbound": (0.25, 0.5, 1.0),
-           "acars_vhf": (0.5, 1.0), "vdl2_136975": (0.5, 1.0), "air_band_voice": (0.5, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105)}
+           "dstar": (0.5, 1.0), "aprs_ax25_1200": (0.5, 1.0), "packet_9600_g3ruh": (0.25, 1.0), "ais": (0.25, 1.0), "lmr_analog_nbfm": (0.75, 1.0), "p25_phase2_tdma_outbound": (0.25, 0.5, 1.0),
+           "acars_vhf": (0.5, 1.0), "vdl2_136975": (0.5, 1.0), "air_band_voice": (0.5, 1.0), "vor": (0.1, 0.5), "ils_localizer": (0.25, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "vhf_dsc_ch70": (1.0,), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105), "cv2x_pc5": (0.12, 0.45)}
+WINDOWS.update(radiosonde_rs41=(0.5, 1.6), radiosonde_dfm=(0.5, 1.6), radiosonde_imet4=(0.5, 1.6), radiosonde_lms6=(0.5, 1.6))      # one frame or pair of packets a second, 0.53 s long: 1.6 s hold a whole one from any instant
+WINDOWS["meteor_m_lrpt"] = (0.25, 1.0)                     # 228 ms hold a whole frame from any instant; frames of zeros confirm nothing
 UNFOUND_LOOKS = {"lte_downlink": 2}                       # its search reads 0.1 s whatever the window (the MIB of a held carrier reads all of it)
 ONE_BY_ONE = ("nr_fr1_dl",)                               # a batch saves nothing per window, and a cell found makes its neighbours pointless
-COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "atsc3_tv": 0.02, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "p25_phase2_tdma_outbound": 2e-3, "p25_phase1_lsm": 2e-3, "ysf_c4fm": 2e-3, "dstar": 2e-3, "aprs_ax25_1200": 3e-3, "ais": 2e-3, "lmr_analog_nbfm": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
-          "acars_vhf": 2e-3, "vdl2_136975": 2e-3, "air_band_voice": 2e-3,
-          "lte_downlink": 2e-3, "nr_fr1_dl": 0.055}       # seconds per channel before any was timed
-P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "atsc3_tv": 0.2, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "p25_phase1_lsm": 0.4, "ysf_c4fm": 0.05, "dstar": 0.05, "aprs_ax25_1200": 0.2, "ais": 0.1, "lmr_analog_nbfm": 0.2, "flex": 0.1, "pocsag": 0.05,
-           "acars_vhf": 0.05, "vdl2_136975": 0.05, "air_band_voice": 0.1,
-           "lte_downlink": 0.2, "nr_fr1_dl": 0.3}         # chance that a listed channel holds it, before any was tried
+COST_S = {"iridium": 4e-3, "fm_broadcast": 1e-3, "atsc_tv": 0.05, "atsc3_tv": 0.02, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "p25_phase2_tdma_outbound": 2e-3, "p25_phase1_lsm": 2e-3, "ysf_c4fm": 2e-3, "dstar": 2e-3, "aprs_ax25_1200": 3e-3, "packet_9600_g3ruh": 4e-3, "ais": 2e-3, "lmr_analog_nbfm": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
+          "acars_vhf": 2e-3, "vdl2_136975": 2e-3, "air_band_voice": 2e-3, "vor": 5e-3, "ils_localizer": 2e-3,
+          "radiosonde_rs41": 2e-3, "radiosonde_dfm": 2e-3, "radiosonde_imet4": 3e-3, "radiosonde_lms6": 5e-3, "vhf_dsc_ch70": 2e-3,
+          "lte_downlink": 2e-3, "nr_fr1_dl": 0.055, "cv2x_pc5": 0.1}       # seconds per channel before any was timed
+P_FIRST = {"iridium": 0.2, "fm_broadcast": 0.8, "atsc_tv": 0.6, "atsc3_tv": 0.2, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "p25_phase1_lsm": 0.4, "ysf_c4fm": 0.05, "dstar": 0.05, "aprs_ax25_1200": 0.2, "packet_9600_g3ruh": 0.05, "ais": 0.1, "lmr_analog_nbfm": 0.2, "flex": 0.1, "pocsag": 0.05,
+           "acars_vhf": 0.05, "vdl2_136975": 0.05, "air_band_voice": 0.1, "vor": 0.3, "ils_localizer": 0.3,
+           "radiosonde_rs41": 0.1, "radiosonde_dfm": 0.05, "radiosonde_imet4": 0.05, "radiosonde_lms6": 0.02, "vhf_dsc_ch70": 0.2,
+           "lte_downlink": 0.2, "nr_fr1_dl": 0.3, "cv2x_pc5": 0.3}         # chance that a listed channel holds it, before any was tried
+COST_S["meteor_m_lrpt"], P_FIRST["meteor_m_lrpt"] = 0.02, 0.2
+for _w in ("motorola_type2_control", "edacs_control"):      # on all the time: a quarter of a second holds eight frames or more
+    WINDOWS[_w], COST_S[_w], P_FIRST[_w] = (0.25, 0.5, 1.0), 2e-3, 0.05
+WINDOWS["iem_ifb_fm_stereo"], COST_S["iem_ifb_fm_stereo"], P_FIRST["iem_ifb_fm_stereo"] = (0.05, 0.25), 3e-3, 0.1
 WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6, "atsc3_tv": 6e6}       # what a find is expected to label (else BAND)
 LTE_FIRST, LTE_DIP_DB = 32, 3.0                           # raster points searched first: the best of the DC test, and every one this clear
 P_LTE_REST = 0.004                                        # chance per raster point after those
 REST_BATCH = 32
 PSD_CHUNKS = 8
-STEP_HZ = {"fm_broadcast": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3}      # channel spacing (a narrow peak: its record's raster, else BAND)
+STEP_HZ = {"iridium": RASTER["iridium"][0], "fm_broadcast": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3}      # channel spacing (a narrow peak: its record's raster, else BAND)
 NAMED_SLACK_DB = 3.0                                      # a named FM channel is searched unless a neighbour is this much stronger (which of two level
                                                           # neighbours is the peak changes from scan to scan)
 NAMED_STEPS = 1.5                                         # a box narrower than this many channel steps holds one channel only
 FORGET_S = 2.0                                            # the cover's memory
+FIXED_AFTER_S = 0.55                                       # the longest usual call of channel 70, 0.533 s
 RESCAN_S = (0.25, 5.0)                                    # a scan again at the earliest, doubling to the latest
 
 
@@ -199,7 +211,8 @@ class Band:
     scanned_t: float = -math.inf
     on_at_scan: object = None
     first_t: float = -math.inf                             # stream time of its first frame
-    fresh: bool = False                                    # a box waits that came after the last scan
+    fresh_at: deque = field(default_factory=lambda: deque(maxlen=REMEMBER))      # when boxes came that wait and came after the last scan
+    past: deque = field(default_factory=lambda: deque(maxlen=REMEMBER))      # (stream time, cover, newest detections, named and asked channels) of the frames within the IQ horizon (pipeline.due)
     waiting: set = field(default_factory=set)
     relisted: dict = field(default_factory=dict)           # entry -> when its channel was searched for a newcomer
     named: dict = field(default_factory=dict)              # waveform -> centres of the channels a box of their own named
@@ -209,6 +222,10 @@ class Band:
     avg_job: object = None                                 # ... the stretch in work
     pieces: deque = field(default_factory=lambda: deque(maxlen=20000))      # (detection, edges, bin) of the newest boxes where a carrier may be found that way
     asked: set = field(default_factory=set)                # FM channels a box outside the covered columns named (looked at again by each scan)
+
+    @property
+    def fresh(self) -> bool:
+        return bool(self.fresh_at)
 
     def ranges(self, w: str) -> list[tuple]:
         return [b for e in self.records.get(w, []) for b in e["freq_ranges_hz"]]
@@ -279,6 +296,27 @@ class LiveEmitters:
             b.cover.add(ds, b.frame_s)
             for d in ds:
                 self._emit_name(b, d)
+            self._emit_fixed(b, ds)
+            n, was = (sum(map(len, b.named.values())), len(b.asked)), b.past[-1] if b.past else None
+            same = was is not None and n == (sum(map(len, was[6].values())), len(was[7]))
+            b.past.append((self.now, b.cover.acc, b.cover.seen, b.cover.on, b.last, b.before, was[6] if same else {w: list(v) for w, v in b.named.items()}, was[7] if same else set(b.asked)))
+            while len(b.past) > 1 and b.past[1][0] < self._held_from():
+                b.past.popleft()
+
+    def _emit_fixed(self, b: Band, ds: list) -> None:
+        """A box over a channel of FIXED asks for it FIXED_AFTER_S later, when a call that has just begun is over; one already waiting is not put off. The columns' cover is not
+        asked: half a second in two is hardly any. Every look pays for the ones before it (Spot.n is not set back)."""
+        for w, fs in FIXED.items():
+            for f in fs if w in b.records else ():
+                if not any(d.f_lo <= f <= d.f_hi for d in ds):
+                    continue
+                s = next((s for s in b.spots.get(w, ()) if abs(s.fc - f) < 1.0), None)
+                if s is None:
+                    s = Spot(w, f, b.record_at(w, f), f - 0.5 * BAND[w], f + 0.5 * BAND[w], P_FIRST[w], done=True)
+                    b.spots.setdefault(w, []).append(s)
+                    b.listed[w] += 1
+                if s.done and s.level < Level.CONFIRMED:
+                    s.done, s.next_ok = False, self.now + FIXED_AFTER_S
 
     def _emit_name(self, b: Band, d) -> None:
         """A detection of its own names a channel: the look-up on the box alone admits the waveform, the box is narrower than NAMED_STEPS
@@ -421,7 +459,7 @@ class LiveEmitters:
         e.stage = "sighted"
         e.sighting["emit"] = True
         b.waiting.add(e.eid)
-        b.fresh = True
+        b.fresh_at.append(self.now)
         if b.scans:                                        # its columns were scanned: hold it only for channels still to be looked at
             c = b.cover
             i0, i1 = int(math.floor((d.f_lo - c.lo) / c.df)), int(math.ceil((d.f_hi - c.lo) / c.df))
@@ -441,13 +479,14 @@ class LiveEmitters:
             wait = self._emit_first(b, f - 1.0, f + 1.0)
         elif b.sp is None:                                 # the first scan lists it
             b.asked.add(round(f))
-            wait = b.fresh = True
+            wait = True
+            b.fresh_at.append(self.now)
         else:
             b.asked.add(round(f))
             wait = fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
             if wait:
                 b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
-                                                                   f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
+                                                                   f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"], next_ok=self.now))
                 b.listed["fm_broadcast"] += 1
         if wait:
             e.stage = "sighted"
@@ -470,7 +509,7 @@ class LiveEmitters:
                 continue
             dur = d.source.duration
             end, LL = min(dur, self.now - d.src_t0), min(L, dur)
-            if end < LL - 1e-9 or (h is not None and d.src_t0 + end - LL < self.now - h):
+            if end < LL - 1e-9 or (h is not None and d.src_t0 + end - LL < self._held_from()):
                 continue
             return d, max(0.0, end - LL), end
         return None
@@ -482,8 +521,10 @@ class LiveEmitters:
     def _emit_scan_due(self, b: Band) -> bool:
         if b.last is None or self.now < b.next_scan or not b.cover.on.any():
             return False
-        if b.scans == 0 or b.fresh or (self.cfg.resweep_after_s is not None and self.now - b.scanned_t >= self.cfg.resweep_after_s):
+        if b.scans == 0 or b.fresh and b.fresh_at[0] <= self.now or (self.cfg.resweep_after_s is not None and self.now - b.scanned_t >= self.cfg.resweep_after_s):
             return True
+        if not any(b.spots.values()) and not b.emitters:   # the scan listed nothing: it may have come at the first instant of a transmission (a radiosonde's frame), and boxes keep coming
+            return b.last.end > b.scanned_t
         return bool((b.cover.on & ~b.on_at_scan).any())
 
     def _emit_due(self, b: Band, w: str) -> list[Spot]:
@@ -501,6 +542,11 @@ class LiveEmitters:
                 continue
             out.append(s)
         return out
+
+    def _emit_ready(self, b: Band, s: Spot) -> bool:
+        """The signal of this channel's next look is there."""
+        v = self._emit_view(b, self._next_len(s)) if s.next_ok <= self.now else None
+        return v is not None and v[0].src_t0 + v[2] > s.t1 + 1e-9
 
     def _emit_value(self, b: Band, s: Spot) -> float:
         """What a find here is expected to label, in channels: one, and one more per MHz of covered band under it that no held
@@ -578,7 +624,9 @@ class LiveEmitters:
                     s.done, s.n = False, len(WINDOWS[s.waveform]) - 1
         b.scans += 1
         b.scanned_t, b.next_scan = self.now, self.now + min(RESCAN_S[1], RESCAN_S[0] * 2 ** (b.scans - 1))
-        b.on_at_scan, b.fresh = b.cover.on.copy(), False
+        b.on_at_scan = b.cover.on.copy()
+        while b.fresh_at and b.fresh_at[0] <= self.now:
+            b.fresh_at.popleft()
         b.version += 1
         self._emit_resolve(b)
         self._scan_s = 0.5 * self._scan_s + 0.5 * (time.perf_counter() - t0)
@@ -592,7 +640,7 @@ class LiveEmitters:
         out: list[Spot] = []
 
         def add(fc, half, p=None, first=True, lo=None, hi=None):
-            out.append(Spot(w, float(fc), b.record_at(w, fc), fc - half if lo is None else lo, fc + half if hi is None else hi, P_FIRST[w] if p is None else p, first))
+            out.append(Spot(w, float(fc), b.record_at(w, fc), fc - half if lo is None else lo, fc + half if hi is None else hi, P_FIRST[w] if p is None else p, first, next_ok=self.now))
         runs = [(max(a, lo, cap_lo), min(z, hi, cap_hi)) for a, z in cov.runs() for lo, hi in b.ranges(w) if min(z, hi, cap_hi) > max(a, lo, cap_lo)]
         runs = sorted(set(runs))
         if w == "fm_broadcast":
@@ -610,10 +658,14 @@ class LiveEmitters:
                 if cap_lo + 3e6 <= f <= cap_hi - 3e6 and any(lo <= f <= hi for lo, hi in b.ranges(w)) and cov.fraction(f - 2.8e6, f + 2.8e6) >= 0.3 \
                         and not any(abs(x.fc - f) < 1e6 for x in have + [e for e in held if e.waveform in ("atsc_tv", "atsc3_tv")]):
                     add(f, 3e6)
-        elif w == "noaa_weather_radio":
+        elif w in ("noaa_weather_radio", "iridium"):
             step, off = RASTER[w]
-            for f in (off + k * step for k in range(7)):
+            for f in (off + k * step for k in range(7 if w == "noaa_weather_radio" else 252)):
                 if cap_lo < f < cap_hi and cov.fraction(f - 8e3, f + 8e3) >= MIN_COVER and not any(abs(x.fc - f) < 1e3 for x in have + [e for e in held if e.waveform == w]):
+                    add(f, 0.5 * BAND[w])
+        elif w in FIXED_COVERED:
+            for f in PULSED[w]:
+                if cap_lo < f - 0.5 * BAND[w] and f + 0.5 * BAND[w] < cap_hi and any(a < f + 0.5 * BAND[w] and z > f - 0.5 * BAND[w] for a, z in runs) and not any(abs(s.fc - f) < 1.0 for s in have):
                     add(f, 0.5 * BAND[w])
         elif w in PEAKS:
             taken = [e.fc for e in held if e.waveform in PEAKS] + [s.fc for s in have]
@@ -646,7 +698,11 @@ class LiveEmitters:
 
     # ------------------------------------------------------------------ the search
     def _emit_work(self, key: tuple) -> int:
-        """One scan, or one batched search of the channels of a waveform that the credit pays for. Returns the channels."""
+        """One scan, or one batched search of the channels of a waveform that the credit pays for, on the signal it was due on. Returns the channels."""
+        with self._at(self._emit_time(key)):
+            return self._emit_do(key)
+
+    def _emit_do(self, key: tuple) -> int:
         b = self._ebands[key[0]]
         w = key[1]
         self.stats["emit_scans" if w == "scan" else "emit_searches"] += 1
@@ -654,6 +710,8 @@ class LiveEmitters:
             self._emit_scan(b)
             return 0
         due = self._emit_due(b, w)
+        if any(s.first and s.n == 0 for s in due) and self.now - b.first_t < 0.5:
+            self._hold_end = max(self._hold_end, self.now)      # (_emit_soon)
         due.sort(key=lambda s: -self._emit_value(b, s) * self._emit_p(b, s))
         L = self._next_len(due[0])
         cost = self._emit_cost.get(w, COST_S[w])
@@ -981,8 +1039,13 @@ class LiveEmitters:
 
     def _emit_release(self, e: Entry) -> None:
         """Nothing here explains the box: on to what else it admits. The waveforms searched for here are not tried again."""
+        b = self._ebands.get(e.look)                       # it waited for the last of the looks under it, whichever was made last
+        looks = [s.t1 for ss in b.spots.values() for s in ss if s.n and _overlap(s.f_lo, s.f_hi, e.f_lo, e.f_hi) > 0] if b is not None else []
+        self._stage_at[e.eid] = max(self.now, e.first_seen, *looks)
         e.sighting.pop("emit", None)
-        s, ev = self._sight_of.get(e.eid), self._evidence.get(e.eid)
+        if e.level >= Level.VERIFIED:                      # found meanwhile by a search beside the boxes: it waits for nothing here
+            return
+        s, ev = self._sight_of.get(e.eid), self._seen_of(e.eid)
         self.stats["emit_released"] += 1
         left = [w for w in s.waveforms if w not in EMIT] if s is not None else []
         if s is not None and ev and left:

@@ -65,7 +65,7 @@ def test_events_carry_the_packet_sync_term_and_tries(wid, seed):
     v, d = _run(wid, seed)
     assert v.verified and d.ok and d.events, d.evidence
     assert registry.demodulator(wid).joint_form
-    assert d.search["windows"] == v.search["n"] and d.search["tried"] == d.n_tried
+    assert d.search["windows"] == v.search["n"] and (d.search["tried"] <= d.n_tried if wid == "dmr" else d.search["tried"] == d.n_tried)      # DMR: the different words tried
     terms = _verifier_terms(v)
     for key, evs in _packets(d, wid).items():
         assert key in terms, (key, sorted(terms))                       # every check on a located packet

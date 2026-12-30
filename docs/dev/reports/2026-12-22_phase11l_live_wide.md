@@ -1,6 +1,6 @@
 # Phase 11L: the live loop on wide looks
 
-Branch `phase11l-live-wide` from `main` `7a60c59`, not pushed. 2026-12-22. Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p11l/`.
+Branch `phase11l-live-wide` from `main` `7a60c59`, not pushed. 2026-12-22. Scratch: `<scratchpad>/p11l/`.
 
 ## In short
 

@@ -21,6 +21,8 @@ descriptor:
   timing: {burst_s: {min: 1.0e-3, max: 10.0e-3}, pri_s: [{value: 1.0e-3, tol: 0.03, note: subframe}]}
 requires: [bandwidth, burst]
 requires_descriptors: 1
+# stage 2 stops at verified by design (no broadcast channel on a secondary cell); the rest of band 46 is the record lte_laa_b46. NR-U has no verifier here
+waveforms: [lte_laa_b46]
 
 synth: {kind: ofdm_tdd, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [18.0e6], pattern: DDDDDDDDUU, slot_s: 1.0e-3}
 sweep: {default: false}

@@ -21,6 +21,9 @@ descriptor:
   ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
   timing: {burst_s: {min: 0.5e-3, max: 10.0e-3}, period_s: [{value: 0.6, tol: 0.02, note: DroneID burst period}]}
 
+waveforms: [dji_ocusync_uplink, dji_ocusync_link, dji_droneid_ocusync, dji_lightbridge_uplink, dji_lightbridge_link, wifi_ofdm_5mhz]
+synth_more: [{kind: transmitter, waveform: dji_ocusync_link}, {kind: transmitter, waveform: dji_ocusync_uplink}, {kind: transmitter, waveform: dji_droneid_ocusync}, {kind: transmitter, waveform: dji_lightbridge_link}, {kind: transmitter, waveform: dji_lightbridge_uplink}, {kind: transmitter, waveform: wifi_ofdm_5mhz}]
+
 sweep: {default: false}
 
 source: "FCC equipment authorisations (DJI OcuSync 2/3: OFDM 10 / 20 / 40 MHz, frequency hopping in 2.4 and 5.8 GHz, narrow FHSS uplink and 3 MHz modes); RUB-SysSec DroneSecurity (OcuSync: 15 kHz subcarriers, 1024-FFT at 15.36 MSps / 2048 at 30.72 MSps, CP 72/80 or 144/160 samples; DroneID every 600 ms, Zadoff-Chu roots 600 / 147 for stage 2); 47 CFR 15.247"

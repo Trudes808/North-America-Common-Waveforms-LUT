@@ -1,0 +1,36 @@
+id: public_safety_4940
+new: true
+label: OFDM_4.9GHz_public_safety
+name: "4.9 GHz band (4940-4990 MHz, 47 CFR 90 subpart Y): IEEE 802.11 clause 17 OFDM at 10 MHz channel spacing"
+service: public_safety
+tier: B
+
+freq_ranges_hz: [[4940.0e6, 4990.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 5.0e6, offset_hz: 4950.0e6}                # two neighbours of the 5 MHz channels 6-13 (90.1213(a)) taken together (90.1213(b))
+bandwidth_hz: {min: 7.5e6, nominal: 8.3e6, max: 11.0e6}
+
+temporal: bursty
+burst_s: {min: 80.0e-6, max: 12.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [156.25e3], cp_s: [1.6e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing:
+    burst_s: {min: 80.0e-6, max: 12.0e-3}
+    gap_s: [{value: 32.0e-6, tol: 0.2, note: SIFS at 10 MHz spacing}]
+    duty: {min: 0.0, max: 0.95}
+requires: [bandwidth, burst]
+requires_fields: [ofdm]
+waveforms: [public_safety_4940]
+
+sweep: {default: false, antenna_group: high, centers_hz: [4963.0e6], rates_hz: [100.0e6]}
+
+notes: The same engine as dsrc_80211p. Rule 90.1213 gives channels, not a waveform; that equipment there follows clause 17 is the catalogue's statement and unverified, so a signal of
+  the band that this id does not verify stays unknown. The 5 MHz
+  channel spacing is wifi_ofdm_5mhz's (branch wave3j-uas), to be named here once both are merged; the 20 MHz spacing is not searched here. Width, rates, lengths and counts are reported; no address, name or body.
+  No synthetic scene (as dsrc_80211p).
+
+source: "47 CFR 90.1213 (eCFR 2026-12-17: channels 6-13 of 5 MHz at 4947.5-4982.5 MHz, aggregation up to 50 MHz); IEEE 802.11-2020 clause 17 at 10 MHz channel spacing"

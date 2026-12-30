@@ -778,7 +778,7 @@ waveforms:
     ca: future
     mx: future
   channel:
-    raster_khz: 20 MHz Wi-Fi channel grid (LTE EARFCN restricted list for band 46; NR-ARFCN Table 5.4.2.3-2/-3/-4 allowed lists)
+    raster_khz: 20 MHz Wi-Fi channel grid (LTE EARFCN list for band 46, TS 36.104 5.7.3 NOTE 3, 32 channels each up to two 100 kHz steps off; NR-ARFCN Table 5.4.2.3-2/-3/-4 allowed lists)
     bandwidth_khz: [20000]
     notes: 'LAA: 20 MHz LTE carriers aligned to Wi-Fi channels (5180, 5200, ... MHz), always aggregated with a licensed anchor. PSS/SSS appear only inside discovery-signal occasions
       or non-empty subframes with >= 12 symbols (TS 36.211 6.11.1.2 for frame structure 3).'
@@ -824,13 +824,14 @@ waveforms:
   sources:
   - {url: 'https://www.etsi.org/deliver/etsi_ts/136200_136299/136211/19.03.00_60/ts_136211v190300p.pdf', supports: 'frame structure type 3, PSS rules for type 3 and discovery signals'}
   - {url: 'https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/19.06.00_60/ts_136101v190600p.pdf', supports: 'band 46 5150-5925 TDD, licensed-assisted only'}
+  - {url: 'https://www.etsi.org/deliver/etsi_ts/136100_136199/136104/18.08.00_60/ts_136104v180800p.pdf', supports: 'band 46 sub-bands (Table 5.5-1A) and carrier list (5.7.3 NOTE 3)'}
   - {url: 'https://www.etsi.org/deliver/etsi_ts/138100_138199/13810101/19.07.00_60/ts_13810101v190700p.pdf', supports: 'n46/n96/n102 bands, shared spectrum, GSCN n96 9531-10363, n102
       9531-9877'}
   unverified: [US LAA still on air in late 2026, DRS periods, no NR-U in the US]
   notes: Keep as a low-prior candidate behind Wi-Fi in 5/6 GHz.
 - id: cv2x_pc5
   name: 'C-V2X PC5 sidelink (LTE-V2X Rel-14/15, sidelink transmission modes 3/4) at 5.9 GHz: roadside units and vehicle OBUs'
-  existing_entry: null
+  existing_entry: cv2x_pc5
   standards: ['3GPP TS 36.211 V19.3.0 sec 9 (sidelink: 9.7 SLSS, 9.8 DMRS, 9.3/9.4 PSSCH/PSCCH scrambling)', '3GPP TS 36.212 V19.3.0 sec 5.4.3.1.2 (SCI format 1), 5.4.1 (SL-BCH)', 3GPP
       TS 36.213 sec 14 (sidelink resource selection / sensing), 3GPP TS 36.331 V19.4.0 (MasterInformationBlock-SL-V2X), 3GPP TS 36.101 (band 47 5855-5925 MHz), SAE J3161/1 (LTE-V2X US
       profile) and SAE J2735 (BSM/SPaT/MAP) (not opened), IEEE 1609.2 (security) (not opened)]
@@ -846,7 +847,7 @@ waveforms:
     raster_khz: 100
     bandwidth_khz: [10000, 20000]
     notes: '3GPP band 47 = 5855-5925 MHz (TDD-like, sidelink only; EARFCN 54540-55239, F = 5855 + 0.1*(N - 54540) MHz). US usable 5895-5925: 10 MHz carriers at 5900/5910/5920 MHz or
-      20 MHz at 5915 MHz (5905-5925). SAE J3161/1 profile channel choice not verified.'
+      20 MHz at 5915 MHz (5905-5925), the carrier deployments use (channel 183; 5GAA FAQ on 5.9 GHz, US DOT LTE-V2X summary of 2021-12).'
   prevalence: {us: occasional, ca: future, mx: future, note: 'Deployed at signalised intersections and corridors by several state/city DOTs (RSUs) and in a small number of vehicle models;
       numbers not verified this session. DSRC (802.11p) had to leave 5895-5925 MHz by 2026-12-13/14, so new 5.9 GHz roadside emissions should be C-V2X.'}
   us_sites: [roadside, outdoor_urban, outdoor_suburban, rail, airport, coastal_port]
@@ -870,7 +871,7 @@ waveforms:
     sync:
     - {name: PSSS (primary sidelink sync), definition: LTE PSS formula (length-63 ZC minus centre) with root u = 26 if N_ID_SL <= 167 (in-coverage / GNSS-derived set id_net) and u =
         37 otherwise (id_oon); transmitted in TWO adjacent SC-FDMA symbols; N_ID_SL 0..335, position: 'symbols l = 1, 2 of the first slot of a sync subframe (normal CP), central 62 subcarriers',
-      period_ms: SLSS period 160 ms (unverified)}
+      period_ms: SLSS and MIB-SL-V2X period 160 ms (TS 36.331 V15.13.0)}
     - {name: SSSS (secondary sidelink sync), definition: 'LTE SSS formula with N_ID1 = N_ID_SL mod 168, N_ID2 = floor(N_ID_SL/168), using the subframe-5 variant for transmission modes
         3/4 (V2X); two adjacent symbols', position: 'symbols l = 4, 5 of the second slot (subframe symbols 11, 12)'}
     - {name: PSCCH / PSSCH DM-RS (V2X), definition: 'LTE UL ZC DMRS in FOUR symbols per subframe: l = 2, 5 (slot 0) and l = 1, 4 (slot 1) = subframe symbols 2, 5, 8, 11; PSCCH: f_ss
@@ -911,8 +912,7 @@ waveforms:
   - {url: 'https://docs.fcc.gov/public/attachments/FCC-24-123A1.txt', supports: 'US channel plan 3 x 10 MHz 5895-5925, 33 dBm EIRP RSU, OBU coordination-zone limits, rule sections (via
       helper)'}
   - {url: 'https://www.federalregister.gov/api/v1/documents/2024-28980.json', supports: 'FR publication 2024-12-13, effective 2025-02-11, DSRC cessation by Dec 2026 (via helper)'}
-  unverified: [SLSS period 160 ms, US channel actually used by deployed RSUs (20 MHz centred 5915 MHz per SAE J3161/1 is my understanding), 'deployment counts (RSUs, vehicle models)',
-    turbo code for PSSCH and TBCC for PSCCH (from LTE sidelink knowledge; 36.212 5.4 not fully re-read), srsRAN file names pscch.c/pssch.c/sci.c]
+  unverified: ['deployment counts (RSUs, vehicle models)', 'sub-channel size and number of the US profile (SAE J3161/1 not opened)', srsRAN file names pscch.c/pssch.c/sci.c]
   notes: NR-V2X (Rel-16 PC5, n47) is not deployed in the US as far as found. Legacy DSRC/802.11p (dsrc_80211p record) is the main confuser at the same frequencies until stragglers disappear.
 - id: starlink_d2c_lte
   name: 'SpaceX Starlink Direct to Cell (T-Mobile T-Satellite): LTE eNodeB on LEO satellites in the PCS G block'
@@ -1223,7 +1223,7 @@ waveforms:
     as an anomaly class.'
 - id: dsrc_80211p
   name: DSRC / IEEE 802.11p (WAVE) 10 MHz OFDM at 5.9 GHz (legally sunset 2026-12-13)
-  existing_entry: null
+  existing_entry: dsrc_80211p
   standards: ['IEEE 802.11-2020 Clause 17 OFDM PHY, 10 MHz channel spacing (''half-clocked'' 802.11a), operated outside the context of a BSS (OCB; formerly IEEE 802.11p-2010)', 'IEEE
       1609.3 (WAVE Short Message Protocol, WSMP v3), IEEE 1609.4 (multichannel operation), IEEE 1609.2 (security services), IEEE 1609.12 (PSID allocations)', 'SAE J2735 (message set
       incl. BasicSafetyMessage), SAE J2945/1 (V2V BSM minimum performance)']
@@ -1267,7 +1267,7 @@ waveforms:
       dc_null: true
     spreading: null
     timing:
-      burst_ms: [0.1, 1.5]
+      burst_ms: [0.08, 11.0]
       duty: <0.05 per transmitter
       frame_ms: null
       slot_ms: 0.013
@@ -1353,6 +1353,8 @@ waveforms:
   notes: 'Replacement: C-V2X (3GPP LTE-V2X PC5 sidelink mode 4, later NR-V2X) in 5895-5925 MHz, 10/20/30 MHz channels (47 CFR 90.390), RSU max 33 dBm EIRP (90.391), OBU 23-33 dBm EIRP
     (95.3204); the C-V2X PHY is in the cellular lead''s record. DSRC 802.11p frames are the same Clause 17 OFDM as Wi-Fi 802.11a but with every time constant doubled; a Wi-Fi 20 MHz
     detector run at half sample rate will decode them.'
+  built: '2026-12-27: nacw dsrc_80211p (stages 1 to 3) at 10 MHz channel spacing. It reports width, rates, lengths and counts and reads no header or body. The burst length reaches 11 ms
+    (4095 octets at 3 Mb/s), not 1.5 ms.'
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 - id: fixed_microwave_6ghz
   name: 'Part 101 point-to-point microwave, Lower 6 GHz (5925-6425), Upper 6 GHz (6525-6875) and 6875-7125 MHz fixed links: single-carrier adaptive QAM'
@@ -1963,7 +1965,7 @@ waveforms:
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 - id: public_safety_4940
   name: '4.9 GHz public safety band (4940-4990 MHz, 47 CFR 90 Subpart Y): 802.11a-derived OFDM mesh / point-to-point / video links'
-  existing_entry: null
+  existing_entry: public_safety_4940
   standards: [47 CFR 90.1201-90.1217, IEEE 802.11 OFDM (5/10/20 MHz channel widths; vendor 4.9 GHz radios) - not opened]
   regulation: {us: '47 CFR 90 Subpart Y: public-safety eligibility (90.1203); unattended continuous operation, voice/data/video, aeronautical mobile prohibited (90.1205); band plan 90.1213:
       ch 1-5 and 14-18 are 1 MHz (4940.5-4944.5, 4985.5-4989.5), ch 6-13 are 5 MHz (4947.5-4982.5), aggregable up to 50 MHz; power 90.1215: high-power 20-37 dBm conducted for 1-50 MHz
@@ -2025,6 +2027,9 @@ waveforms:
   unverified: ['modulation/OFDM numerology of deployed 4.9 GHz equipment (vendor gear, 802.11 Annex E 4.9 GHz operating classes not opened)', Band Manager selection / FirstNet deployment
       status after 2024, prevalence]
   notes: Wi-Fi-family PHY in a licensed public-safety band. For decoding, reuse the 802.11 OFDM chain (wifi_5g at 20 MHz, dsrc_80211p at 10 MHz, half again at 5 MHz).
+  built: '2026-12-27: nacw public_safety_4940, the engine of dsrc_80211p at 10 MHz channel spacing on the centres that 90.1213 allows. The 5 MHz spacing is wifi_ofdm_5mhz (not yet
+    named by the record); the 20 MHz spacing and the 1 MHz channels are not searched. That deployed equipment follows clause 17 stays unverified: a verified frame shows it for that
+    emission only.'
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 band_plan:
 - band: n71 / b71 (n105 extension)

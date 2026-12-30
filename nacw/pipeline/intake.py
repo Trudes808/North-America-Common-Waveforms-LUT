@@ -41,10 +41,13 @@ from .accumulate import OVERLAP_S, Evidence
 from .accumulate import WAVEFORM as ACC_WAVEFORM
 from .accumulate import search as acc_search
 from .attribution import freq_overlaps
+from .beside import LIKELY, UNLIKELY
+from .due import GONE
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 from .live_emitters import BY_BAND, EMIT, Spot, spot_window
 
 EPS = 1e-9
+ASKED_MAX = 1024               # frames remembered of what asked for a channel (5 s of 21 ms frames: 240)
 
 
 @dataclass
@@ -80,8 +83,19 @@ class Channel:
     done: bool = False                                     # confirmed, or the windows are used up
     waiting: set = field(default_factory=set)              # sighted entries (and the channel's own, waiting to confirm)
     last: object = None                                    # the newest detection whose geometry admits it
+    asked: deque = field(default_factory=lambda: deque(maxlen=ASKED_MAX))       # (stream time, detection) of the boxes that asked, one per frame (_sweep_window)
     evidence: object = None                                # LE data: what its searches found so far (pipeline.accumulate)
     packets: list = field(default_factory=list)            # wide channels: (t0, t1) of the packets found, stream time
+
+
+def _note(c: Channel, d, now: float, horizon: float | None) -> None:
+    """Box `d` of the frame taken at stream time `now` admits the waveform of this channel."""
+    c.last = d
+    if c.asked and c.asked[-1][0] >= now:
+        c.asked.pop()
+    c.asked.append((now, d))
+    while horizon is not None and len(c.asked) > 1 and c.asked[0][1].end < now - horizon:       # their samples are gone
+        c.asked.popleft()
 
 
 class Intake:
@@ -96,6 +110,7 @@ class Intake:
         self.why: Counter = Counter()                      # detections by what the gate did with them, and why
         self._links: dict = {}                             # the running batch's identity-linked results
         self._spot_cost = 0.015                            # seconds per spot check of a channel entry (learned)
+        self._times: deque = deque(maxlen=ASKED_MAX)       # stream times at which frames were taken, within the IQ horizon
         self._top_sweep = 0.0                              # score of the best sweep listed last
 
     # ------------------------------------------------------------------ geometry only
@@ -234,6 +249,14 @@ class Intake:
     def _short_enough(d, longest: float | None) -> bool:
         return longest is None or d.dur <= 1.1 * longest + 2.0 * (d.row_s or 0.0)
 
+    def _box_asks(self, d) -> None:
+        """Every box asks for the channels it could mean, whatever explains it: which boxes an entry had counted, and so which of them asked, hung on how far the work had got (until 2026-12-28
+        an explained box asked for the first detections of its entry and every sixteenth after). What the band's own search looks for is asked for by `_enlist` and `_watch`."""
+        band = self._eband(d) is not None
+        for w, f in self.sight(d).keys:
+            if not band or w not in EMIT:
+                _note(self._channel(w, f), d, self.now, self.cfg.iq_horizon_s)
+
     def _watch(self, d, e: Entry) -> None:
         """An explained box still says what its geometry admits: a waveform never searched for on its channel is
         queued (a stack grows this way), one searched for without success is looked at again every resweep_after_s. Asked
@@ -246,7 +269,7 @@ class Intake:
             if held and w in EMIT:
                 continue
             c = self._channel(w, f)
-            c.last = d
+            _note(c, d, self.now, self.cfg.iq_horizon_s)
 
     def _enlist(self, e: Entry, d, s: Sighting, emit: bool = True) -> bool:
         """Place a new pending entry by geometry: sighted (True: every waveform it admits is searched for by channel, it waits
@@ -276,38 +299,72 @@ class Intake:
             c = self._channel(w, f)
             if not c.done:
                 c.waiting.add(e.eid)
-            c.last = d
+            _note(c, d, self.now, self.cfg.iq_horizon_s)
         self.stats["sighted"] += 1
         self._resolve(e)                                   # its channels were searched already, and nothing of it is there
         return True
 
     # ------------------------------------------------------------------ sweeps: which channels are due
+    def _note_time(self) -> None:
+        """The stream has got to self.now: a frame was taken, or work is asked for."""
+        if not self._times or self._times[-1] < self.now:
+            self._times.append(self.now)
+            while self.cfg.iq_horizon_s is not None and self._times[0] < self.now - self.cfg.iq_horizon_s:
+                self._times.popleft()
+
     def _sweep_window(self, c: Channel) -> tuple | None:
-        """(source, start, end, src_t0) of the next search of this channel in source time, or None when its signal is not
-        there yet (or gone). The window ends now (causal) and holds the newest box that asks for it."""
-        d = c.last
-        if d is None or d.source is None:
+        """(source, start, end, src_t0, stream time it was due) of the next search of this channel in source time, or None when its signal is not there yet (or gone).
+
+        The search is made on the signal it was due on, however late the loop gets to it: the first frame after which the back-off was over and a window was there, with the
+        newest box that had asked by then. A loop that keeps up works at that frame, so this is what it would have searched. (Until 2026-12-27 the window ended where the
+        stream had got to when the work was done. What stood before a search in the queue, a waveform that is nowhere for one, and how busy the machine was decided which
+        packets were looked at, and with them whether a channel was verified or confirmed.) Once the samples are gone (iq_horizon_s) the next frame that will do is taken.
+        A look repeated after a rest (Channel.done) has no such frame: it reads the newest signal."""
+        if c.last is None:
+            return None
+        if c.done or not c.asked:
+            return self._window_at(c, c.last, self.now)
+        self._note_time()                                  # (work may be asked for at a time no frame ended at)
+        h, times = self.cfg.iq_horizon_s, self._times
+        for i, (ta, d) in enumerate(c.asked):
+            if h is not None and d.end < self.now - h or not c.waiting and d.end <= c.t1:
+                continue
+            over = d.src_t0 + d.source.duration - EPS if d.source is not None else math.inf       # the recording's end: no back-off is waited for after it
+            tb = c.asked[i + 1][0] if i + 1 < len(c.asked) else math.inf
+            for k in range(bisect.bisect_left(times, max(ta, min(c.next_ok, over))), len(times)):
+                if times[k] >= tb:
+                    break
+                win = self._window_at(c, d, times[k])
+                if win is not None:
+                    return win
+        return None
+
+    def _window_at(self, c: Channel, d, now: float) -> tuple | None:
+        """The window of a search of this channel made at stream time `now` for box `d`: it ends there (causal) and holds the box."""
+        if d.source is None:
             return None
         h = self.cfg.iq_horizon_s
         if h is not None and d.end < self.now - h:
             return None
         src, dur = d.source, d.source.duration
-        loc_now = min(dur, self.now - d.src_t0)
+        loc_now = min(dur, now - d.src_t0)
         ws = self._windows_of(c.waveform)
         acc = self._accumulates(c.waveform, d)
         L = min(max(ws[min(c.n, len(ws) - 1)] - (c.window_s if acc and c.n < len(ws) else 0.0), 1.5 * float(getattr(registry.verifier(c.waveform), "min_duration_s", 0.0) or 0.0)), dur)
         if loc_now < L - EPS:
             return None
         end = loc_now
-        if d.t0 - d.src_t0 < end - L:                      # worked late: the window is put around the box, on a grid of half
+        if d.t0 - d.src_t0 < end - L:                      # an old box: the window is put around it, on a grid of half
             end = max(L, min(loc_now, 0.5 * L * math.ceil((d.end - d.src_t0) / (0.5 * L))))      # windows, so that the channels of
                                                            # a batch read the same few cuts of the recording
         start = max(0.0, end - L)
-        if h is not None:
-            start = max(start, self.now - h - d.src_t0)
+        if h is not None and start < self.now - h - d.src_t0:
+            if now < self.now:                             # its samples are going: a later frame has them all
+                return None
+            start = self.now - h - d.src_t0
         if acc:                                            # only what was not searched yet
             start = max(start, min(c.t1 - OVERLAP_S - d.src_t0, end))
-        return (src, start, end, d.src_t0) if end - start >= 0.5 * L else None
+        return (src, start, end, d.src_t0, now) if end - start >= 0.5 * L else None
 
     def _sweep_rested(self, c: Channel) -> bool:
         """The back-off after the last search is over, or the recording is: no more signal comes, and the longer window that is left reads what there is."""
@@ -323,19 +380,19 @@ class Intake:
         return self._beside_windows(w, ws) if w in self._beside else ws
 
     def _more_windows(self, c: Channel, dur: float) -> bool:
-        """Another search of this channel would present clearly more signal than the longest so far, and is worth it: a waveform
-        this band has hardly shown gets one look per channel (sweep_min_per_s, once ten searches have told), then the slow
-        schedule."""
+        """Another search of this channel would present clearly more signal than the longest so far."""
         ws = self._windows_of(c.waveform)
         if c.evidence is not None:                         # its searches add up: the recording's length does not bound them
             dur = math.inf
         if c.n >= len(ws) or min(ws[c.n], dur) < 1.5 * c.window_s:
             return False
-        tried = self.cost.sweep.get(c.waveform, [0])[0]
-        if ws is self.cfg.sweep_windows_narrow_s:          # the channels of a split box: cheap, and most of them are not channels
-            return True                                    # (child_stop_after ends a parent's run of them)
-        return c.level >= Level.VERIFIED or tried < 10 or self.cost.p_sweep(c.waveform, c.n) >= (
-            self.cfg.sweep_min_per_s * self.cost.sweep_cost(c.waveform, min(ws[c.n], dur)))
+        return True
+
+    def _worth(self, c: Channel, seconds: float) -> bool:
+        """Is another search of this channel expected to find sweep_min_per_s channels per second of work? One that is not comes behind the others, but it comes: what a machine is
+        thought to need for it decides when it is made, not whether (until 2026-12-28 the channel was given up)."""
+        return (not c.n or c.level >= Level.VERIFIED or self._windows_of(c.waveform) is self.cfg.sweep_windows_narrow_s or self.cost.sweep.get(c.waveform, [0])[0] < 10
+                or self.cost.p_sweep(c.waveform, c.n) >= self.cfg.sweep_min_per_s * self.cost.sweep_cost(c.waveform, seconds))
 
     def _sweep_first(self, item: tuple) -> bool:
         """Does the best channel search listed go before this intake item? Before the re-examination of what is settled, once
@@ -373,10 +430,10 @@ class Intake:
             kids = bool(c.waiting) and all(self.ledger.entries[i].kind == "child" for i in c.waiting)
             seen = max((self.persistence(self.ledger.entries[i]) for i in c.waiting), default=0.0)
             v = (1.0 if c.waiting and not self._labelled_at(c, held) else 0.5) * (0.5 + 0.5 * seen)
-            p = self.cost.p_sweep(c.waveform, c.n)
+            p = self.cost.p_sweep(c.waveform, c.n, LIKELY.get(c.waveform, UNLIKELY) if beside else None)
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
             again = c.n > 0 and not c.waiting              # a longer look that no box waits for: behind the coexisting waveforms
-            out.append((3 if refresh else 2 if kids else 1.1 if again else 0, -s, "sweep", key))
+            out.append((3 if refresh else 2 if kids else 1.1 if again or not self._worth(c, win[2] - win[1]) else 0, -s, "sweep", key))
         if not beside:
             self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
         return out
@@ -395,7 +452,7 @@ class Intake:
         from .grouped import run_stages_many
         from .scheduler import WindowSource
         w = keys[0][0]
-        jobs, views = [], {}
+        jobs, views, due, whens = [], {}, {}, []
         for key in keys:
             c = self._chan[key]
             win = self._sweep_window(c)
@@ -405,9 +462,13 @@ class Intake:
             view = views.setdefault(k, WindowSource(win[0], win[1], win[2]))
             view.src_t0 = win[3]                           # the play its times belong to
             jobs.append((c, view, win[3]))
+            due[key] = win[4]
+            whens.append(win[4])
         if not jobs:
             return 0
         half = min(0.25 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 1e6), 0.25e6)
+        if w in self._beside:
+            half = self._beside_half(w, jobs[0][0].fc, half, jobs[0][1])
         ems = [Emission(source=view, f_lo=c.fc - half, f_hi=c.fc + half, snr_db=None) for c, view, _ in jobs]
         t0 = time.perf_counter()
         acc = self._accumulates(w, self._chan[keys[0]].last)
@@ -416,6 +477,14 @@ class Intake:
         share = dt / len(jobs)
         self.stats["sweeps"] += 1
         self.stats["sweep_channels"] += len(jobs)
+        for t in sorted(set(whens)):                       # what was due at one frame is settled together, as of that frame, before what was due later (pipeline.due)
+            ids = [i for i, x in enumerate(whens) if x == t]
+            with self._at(t):
+                self._swept_at(w, [jobs[i] for i in ids], [ems[i] for i in ids], [res[i] for i in ids], share, acc, due)
+        return len(jobs)
+
+    def _swept_at(self, w: str, jobs: list, ems: list, res: list, share: float, acc: bool, due: dict) -> None:
+        """The results of the searches that were due at one frame: levels, what is still to be looked for, and what waited for them."""
         touched: dict = {}
         found: list = []
         self._link_batch(w, jobs, ems, res)
@@ -441,7 +510,9 @@ class Intake:
                 if e is not None and e.state == "pending" and e.stage == "swept":
                     self._settle(e, f"verified; not confirmed in {c.n} searches of the channel")
             else:
-                c.next_ok = self.now + self.cfg.sweep_backoff_s * 2 ** (c.n - 1)
+                c.next_ok = due[_key(w, c.fc)] + self.cfg.sweep_backoff_s * 2 ** (c.n - 1)       # (stream time: from the frame it was due at)
+            while len(c.asked) > 1 and c.asked[1][0] <= due[_key(w, c.fc)]:
+                c.asked.popleft()
             for eid in list(c.waiting):
                 touched[eid] = True
             if c.done:
@@ -455,8 +526,8 @@ class Intake:
         for eid in touched:
             e = self.ledger.entries.get(eid)
             if e is not None and e.stage == "sighted" and e.state == "pending":
+                self._stage_at[eid] = max(self._stage_at.get(eid, -math.inf), self.now)
                 self._resolve(e)
-        return len(jobs)
 
     @staticmethod
     def _sweep_acc(jobs: list, ems: list) -> list:
@@ -530,7 +601,7 @@ class Intake:
         if ln is not None and (int(ln[0]), ln[1]) > (int(level), conf):
             level, conf, why, v, d = ln
             how = f"identity-linked:{w}"
-        st0 = c.last.src_t0 if c.last is not None else 0.0
+        st0 = getattr(view, "src_t0", c.last.src_t0 if c.last is not None else 0.0)
         self._ask_places(w, v, view, st0, c.last.look if c.last is not None else "")
         if level >= Level.VERIFIED and level > c.level:    # what rests on the receiver's image of another emission is nothing found here
             v, d, some = self._own_finds(w, v, d, view, st0, c.last.look if c.last is not None else "")
@@ -618,7 +689,7 @@ class Intake:
         """How many of the entry's boxes hold one of these packets (time and frequency; padded by one row and one bin). A
         box much longer than the packets in it is another emission crossing them: at least a quarter of it must be on."""
         n = 0
-        for d in self._evidence.get(e.eid, ()):
+        for d in self._seen_of(e.eid):
             if d.source is not view.base or d.src_t0 != view.src_t0:
                 continue
             a, b = d.t0 - d.src_t0 - view.w0, d.end - d.src_t0 - view.w0
@@ -630,7 +701,7 @@ class Intake:
 
     def _same_times(self, e: Entry, view, packets: list) -> bool:
         """One of the entry's boxes starts and ends with one of these packets (within two detector rows)."""
-        for d in self._evidence.get(e.eid, ()):
+        for d in self._seen_of(e.eid):
             if d.source is view.base and d.src_t0 == view.src_t0:
                 a, b, tol = d.t0 - d.src_t0 - view.w0, d.end - d.src_t0 - view.w0, 2.0 * (d.row_s or 0.0)
                 if any(abs(x.t0 - a) <= tol and abs(x.t1 - b) <= tol for x in packets):
@@ -659,7 +730,7 @@ class Intake:
             if not wide:
                 # and the fragments of the channel seen before it was held
                 for o in self.ledger.overlap(c.fc - half, c.fc + half, ("pending",)):
-                    ev = self._evidence.get(o.eid)
+                    ev = self._seen_of(o.eid)
                     if o.stage == "unmeasured" and o.sighting.get("low") and not o.sighting.get("waveforms") and ev:
                         hits, _ = self.known(ev[-1])
                         if hits and hits[0].eid != o.eid:
@@ -668,7 +739,7 @@ class Intake:
     def _resolve(self, e: Entry) -> None:
         """A sighted entry after a search of one of its channels: folded when nothing is left to look for and a held
         channel explains it, handed to the measurement when nothing was found."""
-        ev = self._evidence.get(e.eid)
+        ev = self._seen_of(e.eid)
         s = self._sight_of.get(e.eid)
         if not ev or s is None:
             return
@@ -715,12 +786,12 @@ class Intake:
         most = max(1, min(self.cfg.sweep_group_max, int(left / max(self._spot_cost, 1e-3))))       # what is left of the checks' share
         for d, eid in self._spots:
             e = self.ledger.entries.get(eid)
-            if e is None:
+            if e is None or d.end < self._held_from():
                 continue
             if len(jobs) < most and not d.meta.get("spot_missed") and (self._swept(e.waveform_id) or self._emitter_entry(e)) \
                     and e.level >= Level.VERIFIED and self._sweepable(d):
                 L = max(self.cfg.spot_verify_min_s, spot_window(e.waveform_id), 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
-                end = max(0.0, min(d.source.duration, self.now - d.src_t0, max(d.end - d.src_t0, L)))
+                end = max(0.0, min(d.source.duration, self._came(d) - d.src_t0, max(d.end - d.src_t0, L)))
                 if self._emitter_entry(e) and end < 0.9 * min(L, d.source.duration):
                     continue                               # a recording that just started: too little signal to miss anything
                 jobs.append((d, e, WindowSource(d.source, max(0.0, end - L), end)))
@@ -796,12 +867,12 @@ class Intake:
     def _low(self) -> list[Entry]:
         """Unmeasured entries a measurement can at best describe, the most promising first: boxes some record admits before
         boxes none does, then the most unlabelled spectrum x sightings per second of work."""
-        out = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and e.sighting.get("low")]
+        out = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and e.sighting.get("low") and not self._gone(e)]
         out.sort(key=lambda e: (e.kind == "child", not e.sighting.get("admits"), self._spot_labelled(e), -e.detections, e.first_seen))
         return out
 
     def _any_low(self) -> bool:
-        return any(e.stage == "unmeasured" and e.state == "pending" and e.sighting.get("low") for e in self.ledger.entries.values())
+        return any(e.stage == "unmeasured" and e.state == "pending" and e.sighting.get("low") and not self._gone(e) for e in self.ledger.entries.values())
 
     def intake_summary(self) -> dict:
         """Detections by what became of them at the gate, and the pending entries by what they wait for."""
@@ -819,6 +890,8 @@ class Intake:
         if e.stage == "swept":
             return "verified, waiting for a longer search"
         if e.stage == "unmeasured":
+            if self._gone(e):
+                return GONE
             if not e.sighting.get("low"):
                 return "unmeasured"
             return "unmeasured, its channels searched without success" if e.sighting.get("searched") else "unmeasured, names no waveform to test"

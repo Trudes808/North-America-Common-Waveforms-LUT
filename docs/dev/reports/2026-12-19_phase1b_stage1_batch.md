@@ -1,6 +1,6 @@
 # Phase 1B report: stage-1 measurement on the batched DSP core
 
-**Outcome.** Every classifier decision is unchanged with the batched measurement, on NumPy and on CuPy, both before and after the merge of main. The speed target was not met: measurement is 18.4x faster than legacy on the GPU (same-day run), against the 30x asked; 14.9x against the pinned run's legacy measurement total. Work is in the worktree `/home/sat3737/Documents/NACW-LUT-phase1b`, branch `phase1b-stage1-batch`, not pushed, clean. Nothing of mine is running; the GPU is free. Nothing was written under /srv/shared; nothing installed.
+**Outcome.** Every classifier decision is unchanged with the batched measurement, on NumPy and on CuPy, both before and after the merge of main. The speed target was not met: measurement is 18.4x faster than legacy on the GPU (same-day run), against the 30x asked; 14.9x against the pinned run's legacy measurement total. Work is in the worktree `<worktrees>/NACW-LUT-phase1b`, branch `phase1b-stage1-batch`, not pushed, clean. Nothing of mine is running; the GPU is free. Nothing was written under /srv/shared; nothing installed.
 
 ## Baselines verified, before and after the merge
 | | Baselines | NumPy | CuPy |
@@ -9,7 +9,7 @@
 | After the merge (final code `5191174`) | `*_corrected` | passed (pytest) | passed (pytest) |
 
 - **Before the merge** the evidence is CLI classify runs that are the same invocations the tests make (`e2e_np2`, `e2e_np3`, `e2e_cp2` in scratch). I did not run the pytest slow and data suites pre-merge. I started the slow suite and then stopped it (my own process) before merging, because every classify call re-reads the YAML library and the merge would have mixed libraries mid-run.
-- **After the merge**, pytest: fast suite; slow suite with `NACW_SYNTH_DIR=/tmp/claude-1072903897/s/319337503655/scratchpad/phase2b/synth_new` (read only); data suite with `NACW_SLOW_REAL=1`, so the 100 MSps capture is included. Each end-to-end test runs three engines: `--measure legacy` must reproduce every column of `*_corrected` (`map_old=False`); batch-numpy and batch-cupy (`@gpu`, skips cleanly without a GPU) must give identical estimate/entry/variant/verified/contradictions/decoded, confidence within 0.005, and SDW summary within the per-column `SDW_TOL` in `tests/_helpers.py`.
+- **After the merge**, pytest: fast suite; slow suite with `NACW_SYNTH_DIR=<scratchpad>/phase2b/synth_new` (read only); data suite with `NACW_SLOW_REAL=1`, so the 100 MSps capture is included. Each end-to-end test runs three engines: `--measure legacy` must reproduce every column of `*_corrected` (`map_old=False`); batch-numpy and batch-cupy (`@gpu`, skips cleanly without a GPU) must give identical estimate/entry/variant/verified/contradictions/decoded, confidence within 0.005, and SDW summary within the per-column `SDW_TOL` in `tests/_helpers.py`.
 - I did not re-run the final code against `*_f60ea81`: after the merge the library is the corrected one, so those region baselines no longer describe this tree.
 
 ## The merge
@@ -159,7 +159,7 @@ Seconds per part, summed over the nine captures:
 - Its jobs also loaded the CPU during all my timings.
 
 ## Files
-Scratch folder: `/tmp/claude-1072903897/s/319337503655/scratchpad/phase1b/`
+Scratch folder: `<scratchpad>/phase1b/`
 - `acc3/`: final post-merge logs — `pytest_fast.log`, `pytest_slow.log`, `pytest_data.log`, `pytest_measure_batch_all.log`, `synth_fields.md` / `.json`, `real_fields.log` / `.json`, `bench_cupy_final.md`, `gpumem.log`
 - `acc2/`: pre-fix and pre-merge logs
 - `bench/final.md`, `bench/final.json`: the legacy vs NumPy vs CuPy measurement table

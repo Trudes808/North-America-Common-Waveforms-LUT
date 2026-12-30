@@ -2,7 +2,7 @@
 
 I looked at all eight items on the real recordings. Five of them were real defects and are fixed: items 3, 4, 7 and 8, plus one in item 5. In items 1 and 2 the signals are not in the recordings, and item 6 is what the stations actually transmit.
 
-**Branch:** `phase6g-gaps` in `/home/sat3737/Documents/NACW-LUT-phase6g-gaps`. HEAD is `73ce540`; main `9dc6037` (box labels) is merged at `4a4fb4d`. Nothing is pushed, the tree is clean, and nothing of mine is still running.
+**Branch:** `phase6g-gaps` in `<worktrees>/NACW-LUT-phase6g-gaps`. HEAD is `73ce540`; main `9dc6037` (box labels) is merged at `4a4fb4d`. Nothing is pushed, the tree is clean, and nothing of mine is still running.
 
 **GPU:** not run. Another package's test held the GPU for the whole final hour, so the batch-cupy engine and the GPU parity tests are missing.
 
@@ -209,4 +209,4 @@ To merge one fix without the others, its rows have to be re-pinned again. I can 
 - Live figure not regenerated.
 - The X410 `--box-levels` panel does not draw sub-channels in the lanes.
 
-Scratch (runs, scripts, logs): `/tmp/claude-1072903897/s/319337503655/scratchpad/p6g/`. Figure renderer: `/tmp/claude-1072903897/s/319337503655/scratchpad/p6g/runs/render_merged.sh`.
+Scratch (runs, scripts, logs): `<scratchpad>/p6g/`. Figure renderer: `<scratchpad>/p6g/runs/render_merged.sh`.

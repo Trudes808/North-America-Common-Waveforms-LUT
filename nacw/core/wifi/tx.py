@@ -16,8 +16,8 @@ captures check both against the air (see the phase report).
 Field constants:
   * HT-LTF (20 MHz, one stream): {1, 1, L-LTF(-26..26), -1, -1} on tones -28..28 (802.11-2020 19.3.9.4.6; the
     +-27 / +-28 signs are checked on air by the receiver's HT channel estimate, see psdu.py). HT-STF = L-STF.
-  * HT / VHT data pilots (one stream, 20 MHz): (1, 1, 1, -1) on -21, -7, 7, 21 times p_{n+3} (HT) / p_{n+4}
-    (VHT, after VHT-SIG-B) (19.3.11.10, 21.3.10.10); SIG symbols after L-SIG use p_1, p_2, ...
+  * HT / VHT data pilots (one stream, 20 MHz): (1, 1, 1, -1) on -21, -7, 7, 21, turned by a place a
+    symbol, times p_{n+3} (HT) / p_{n+4} (VHT, after VHT-SIG-B) (19.3.11.10, 21.3.10.10); SIG symbols after L-SIG use p_1, p_2, ...
   * L-SIG / RL-SIG of HE and EHT PPDUs carry (-1, -1, -1, 1) on tones -28, -27, 27, 28 (27.3.11.5); HE-SIG-A and
     U-SIG use the 52 HT data tones, the HT 20 MHz interleaver and pilots p_n.
   * The HE / EHT data portion (HE-STF, HE-LTF, data at 78.125 kHz) is filled with random QPSK on the 242-tone RU
@@ -60,8 +60,9 @@ def _grid(values: np.ndarray, bins: np.ndarray, nfft: int = NFFT) -> np.ndarray:
     return X
 
 
-def _pilots(n: int) -> np.ndarray:
-    return wseq.PILOT_POLARITY[n % 127] * PILOT_BASE
+def _pilots(n: int, turn: int = 0) -> np.ndarray:
+    """p_n x (1, 1, 1, -1); `turn`: the DATA symbol's number in HT and VHT, whose base values turn by a place a symbol."""
+    return wseq.PILOT_POLARITY[n % 127] * np.roll(PILOT_BASE, -turn)
 
 
 def legacy_preamble() -> np.ndarray:
@@ -159,7 +160,7 @@ def ht_ppdu(psdu: bytes, mcs: int = 0, seed: int = 0x2B, aggregation: bool = Fal
     syms = []
     for i in range(n_sym):
         d = qam.map_bits(inter[i], SCHEME[nb], "ieee80211")
-        syms.append(_ifft_symbol(_grid(d, DATA52) + _grid(_pilots(3 + i), PILOT_BINS), cp))
+        syms.append(_ifft_symbol(_grid(d, DATA52) + _grid(_pilots(3 + i, i), PILOT_BINS), cp))
     t_sym = 3.6 if short_gi else 4.0
     txtime = 20 + 8 + 4 + 4 + (math.ceil(n_sym * t_sym / 4.0) * 4 if short_gi else 4 * n_sym)
     L = _spoofed_length(txtime, 0)
@@ -175,7 +176,7 @@ def _random_data_symbols(rng, n: int, first_pol: int, bins=DATA52) -> list:
     out = []
     for i in range(n):
         d = qam.map_bits(rng.integers(0, 2, 2 * len(bins), dtype=np.uint8), "qpsk", "ieee80211")
-        out.append(_ifft_symbol(_grid(d, bins) + _grid(_pilots(first_pol + i), PILOT_BINS)))
+        out.append(_ifft_symbol(_grid(d, bins) + _grid(_pilots(first_pol + i, i), PILOT_BINS)))
     return out
 
 

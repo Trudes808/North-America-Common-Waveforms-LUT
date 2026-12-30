@@ -886,7 +886,7 @@ waveforms:
     bands_mhz: {us: [[2320.0, 2324.1], [2328.4, 2332.5], [2332.5, 2336.2], [2341.3, 2345.0]], ca: future, mx: future}
     channel: {raster_khz: null, bandwidth_khz: [4167, 1840],
               notes: "Sirius band 2320.0-2332.5 MHz is cut into three ~4.167 MHz paths (two satellite TDM carriers at the band edges, COFDM repeater block in the middle: 2324.1-2328.4 MHz per FCC 07-215). XM band 2332.5-2345.0 MHz: satellite segments of ~3.7 MHz at both ends (2332.5-2336.2 and 2341.3-2345.0) each carrying two ~1.8 MHz TDM carriers (one per satellite per ensemble), repeater block 2336.2-2341.3 MHz in the middle.
-                     Centre frequencies quoted by the existing library (2322.293, 2330.207, 2333.4725, 2344.0275 MHz) could not be confirmed from any opened source."}
+                     Centres (2026-12-27): Sirius 2322.293 and 2330.207 MHz (FCC notice DOC-288552A1: 2320.0-2324.5 and 2328.0-2332.5 MHz, 4M50G7E; FM-6 filing SAT-LOA-20100409-00072: 2322.29 and 2330.21); XM 2333.465, 2335.305, 2342.205, 2344.045 MHz (FCC filing SAT-AMD-20080129-00031, seen as a search extract; 2344.045 also arXiv 2609.09393). The existing library's 2333.4725 and 2344.0275 MHz are 7.5 and 17.5 kHz off."}
     prevalence: {us: common, ca: future, mx: future,
                  note: "Continuous nationwide coverage from four operating GEO satellites (FY2025 10-K / July 2026 FCC filing): Sirius-band FM-5 at 86.15 W and SXM-10 at 116.15 W; XM-band SXM-9 at 85.15 W and XM-5 at 115.25 W (SXM-11, launched 2026-06-28, is to replace XM-5 once on station). Spares: SXM-8, SXM-7 (limited); FM-6 being de-orbited; XM-3 de-orbited Nov 2025. The Sirius HEO constellation (FM-1..3) is retired."}
     us_sites: [sky_view, outdoor_rural, outdoor_suburban, outdoor_urban, roadside, airport, coastal_port, at_sea, rail, military_range, tower_site]
@@ -896,15 +896,15 @@ waveforms:
     lut:
       modulation: "single-carrier TDM QPSK (both systems). Sirius band: one carrier per satellite, two satellites on different frequencies at the two band edges, same programme stream with time diversity. XM band: two carriers per satellite (ensembles A and B), four satellite carriers in total."
       symbol_rate_hz: [3758400, 1640000]
-      symbol_rate_note: "Sirius band: 3.7584 MSym/s derived from US 9,036,720 (1275 physical frames x 1024 QPSK symbols per transmission frame, 2.878676471 transmission frames per second; equals the stated 7.5168 Mbit/s legacy rate / 2 bits per symbol). XM band: 1.64 MSym/s is the existing-library value, not confirmed."
+      symbol_rate_note: "Sirius band: 3.7584 MSym/s derived from US 9,036,720 (1275 physical frames x 1024 QPSK symbols per transmission frame, 2.878676471 transmission frames per second; equals the stated 7.5168 Mbit/s legacy rate / 2 bits per symbol). XM band: 1.64 MSym/s, US 8,260,192 figure 7 (3.28 Mbit/s QPSK) and arXiv 2609.09393 table I."
       bit_rate_bps: [4400000, 2048000]
       bit_rate_note: "NAB 2007 table: Sirius 4.4 Mbit/s per carrier (one carrier per satellite); XM 2.048 Mbit/s per carrier, two per satellite (4.096 Mbit/s total)"
-      rolloff: null
+      rolloff: [0.20, 0.15]                    # Sirius, XM: arXiv 2609.09393 table I (one source)
       deviation_hz: null
       ofdm: null
       spreading: null
       timing: {burst_ms: null, duty: 1.0, frame_ms: 347.38, slot_ms: 0.27245, superframe_ms: 4168.7, hop: null,
-               note: "Sirius-band: physical frame = 1024 QPSK symbols (24 unmodulated CAZAC symbols + 8 service-channel symbols + data) = 272.45 us; transmission frame = 1275 physical frames = 1/2.878676471 s = 347.38 ms; time-diversity delay = 12 transmission frames = 4.16868 s (US 9,036,720). XM framing not public."}
+               note: "Sirius-band: physical frame = 1024 QPSK symbols (24 unmodulated CAZAC symbols + 8 service-channel symbols + data) = 272.45 us; transmission frame = 1275 physical frames = 1/2.878676471 s = 347.38 ms; time-diversity delay = 12 transmission frames = 4.16868 s (US 9,036,720). XM: master frame of 432 ms with 205 fast synchronisation preambles of 32 symbols, one every 3456 symbols = 2.107 ms (US 8,260,192 figure 7; the 474.5 Hz rate measured on a satellite, arXiv 2609.09393)."}
       spectral_marks: ["Sirius band: two flat ~4.2 MHz QPSK carriers at the band edges and the COFDM repeater block between them (where a repeater is in range)",
                        "XM band: four ~1.8 MHz QPSK carriers, two at each band edge (2332.5-2336.2 and 2341.3-2345.0 MHz), OFDM repeater block 2336.2-2341.3 MHz in the middle",
                        "satellite carriers are weak on an omni antenna (vehicle receivers use an active patch with LNA); Doppler negligible (GEO)",
@@ -915,7 +915,7 @@ waveforms:
               position: "every physical frame", period_ms: 0.27245},
              {name: "Sirius TDM PN sync", value_hex: null, bits: 255, as_symbols: "255-bit PN sync sequence once per cluster frame, five cluster frames per TDM frame (US 8,391,132); sequence not public", position: "per cluster frame", period_ms: null},
              {name: "Sirius TDM delay pattern", value_hex: null, bits: 8, as_symbols: "default delay pattern '10111101' signalled in the TDM header (US 9,036,720)", position: "TDM header (48 bits) + SC/CS field (16 bits)", period_ms: null}]
-      matched_filter: "root-raised-cosine assumed; roll-off not published (about 0.1 inferred from 4.167 MHz occupancy / 3.7584 MSym/s)"
+      matched_filter: "root-raised-cosine assumed; excess bandwidth 0.20 (Sirius), 0.15 (XM), arXiv 2609.09393 table I"
       known_structure: ["each satellite path carries the same programme multiplex: the early and late streams are offset by a fixed time-diversity delay (about 4.17 s on the Sirius band)",
                         "TDM physical frame 1024 symbols with 24 CAZAC + 8 service-channel symbols", "transmission frame 1275 physical frames (347.38 ms), 2.878676471 per second",
                         "terrestrial repeaters re-broadcast the same multiplex as COFDM: see sirius_xm_terrestrial"]
@@ -939,12 +939,15 @@ waveforms:
       - {url: "local copy research/dl_broadcast/nab_xm_sirius.txt (NAB-commissioned engineering statement by Meintel, Sgrignoli & Wallace, 2007-03-16, filed in the XM / Sirius merger proceeding; original URL not recorded)", supports: "Table 1: TDM QPSK, carriers per satellite, 4.2 / 1.8 MHz widths, 4.4 / 2.048 Mbit/s, RS codes, repeater widths 4.1 / 5.2 MHz, band split"}
       - {url: "https://docs.fcc.gov/public/attachments/FCC-07-215A1.pdf", supports: "repeaters in the middle of each band: 2324.1-2328.4 MHz (Sirius) and 2336.2-2341.3 MHz (XM)"}
       - {url: "https://patents.google.com/patent/US9036720", supports: "7.5168 Mbit/s legacy rate, 4.167 MHz per path, 1024-symbol TDM physical frame with 24 CAZAC + 8 service symbols, 1275 physical frames per transmission frame, 2.878676471 frames/s, 12-frame (4.16868 s) diversity delay, 48-bit TDM header, delay pattern 10111101, content decryption in receiver"}
+      - {url: "https://patents.google.com/patent/US8260192", supports: "symbol rates, frame formats and preamble places of both systems (figures 5 to 7)"}
+      - {url: "https://arxiv.org/abs/2609.09393", supports: "table I: 1.64 and 3.7584 Msym/s, excess bandwidth 15 and 20 %, preamble rates 474.5 and 3670 Hz; the XM one measured on SXM-8 at 2344.045 MHz"}
+      - {url: "https://docs.fcc.gov/public/attachments/DOC-288552A1.pdf", supports: "Sirius carriers 2320.0-2324.5 and 2328.0-2332.5 MHz, 4M50G7E"}
       - {url: "https://patents.google.com/patent/US8391132", supports: "two QPSK satellite + one DQPSK COFDM terrestrial signal; 255-bit PN sync per cluster frame (opened by a research sub-agent)"}
       - {url: "https://www.sec.gov/Archives/edgar/data/908937/000090893726000006/siri-20251231.htm", supports: "fleet: FM-5 + SXM-10 on Sirius frequencies, XM-5 + SXM-9 on XM frequencies; SXM-8 and FM-6 spares; XM-3 de-orbited Nov 2025; over 1,000 terrestrial repeaters (opened by a research sub-agent)"}
       - {url: "https://www.fcc.report/IBFS/SAT-LOA-20260727-00312/38f945269303cb104176171d48373c78.pdf", supports: "orbital slots 85.15 / 86.15 / 115.25 / 116.15 W; SXM-12 to replace FM-5 (2027) (opened by a research sub-agent)"}
       - {url: "https://www.fcc.report/IBFS/SAT-LOA-20260727-00312/fd3a45269303cb104176171d48373c6d.pdf", supports: "Schedule S: 4.5 MHz and 1.84 MHz transmission bandwidths; FM-6 being de-orbited (opened by a research sub-agent)"}
       - {url: "https://spaceflightnow.com/2026/06/28/live-coverage-spacex-to-launch-7-5-ton-siriusxm-satellite-as-part-of-constellation-refresh/", supports: "SXM-11 launch 2026-06-28 (opened by a research sub-agent)"}
-    unverified: ["XM symbol rate 1.64 MSym/s", "roll-off", "exact centre frequency of every satellite carrier", "whether SXM-11 has replaced XM-5 by late 2026", "FEC of the downlink", "whether any metadata is unencrypted", "min_snr_db"]
+    unverified: ["whether SXM-11 has replaced XM-5 by late 2026", "FEC of the downlink", "whether any metadata is unencrypted", "min_snr_db"]
     notes: "Stage-1 key: band 2320-2345 MHz is exclusive to SDARS, so occupancy alone is strong evidence. A 'demodulation' here can only reach QPSK symbols and frame structure; full confirmation comes from the CAZAC periodicity and the time-diversity correlation, not from decoded content.
             Some open-source projects reverse-engineer SiriusXM receiver hardware (serial protocol of tuner modules), not the air interface."
 
@@ -955,7 +958,7 @@ waveforms:
     regulation: {us: "47 CFR 25.214(d) (<= 12 kW average EIRP, PAPR <= 13 dB, higher power absent WCS notice), 25.202(h) (repeater out-of-band 90 + 10 log P dB in 1 MHz above 2 W EIRP)", ca: future, mx: future}
     bands_mhz: {us: [[2324.1, 2328.4], [2336.2, 2341.3]], ca: future, mx: future}
     channel: {raster_khz: null, bandwidth_khz: [4100, 5200],
-              notes: "Sirius repeater block 2324.1-2328.4 MHz (centre 2326.25 MHz), signal about 4.1 MHz wide; XM repeater block 2336.2-2341.3 MHz (centre 2338.75 MHz), about 5.2 MHz in total (XM's two ensembles A and B may be two separate OFDM carriers inside it: unconfirmed)."}
+              notes: "Sirius repeater block 2324.1-2328.4 MHz (centre 2326.25 MHz), signal about 4.1 MHz wide; XM repeater block 2336.2-2341.3 MHz (centre 2338.75 MHz), about 5.2 MHz in total (two separate multicarrier signals, ensembles A and B, of 637 carriers = 2.48 MHz each at 2337.490 and 2340.020 MHz)."}
     prevalence: {us: common, ca: future, mx: future, note: "Over 1,000 repeaters across the US (FY2025 10-K); concentrated in large metro areas, urban canyons, tunnels and along some highways. 2008 snapshot: XM about 794, Sirius about 124."}
     us_sites: [outdoor_urban, outdoor_suburban, roadside, tower_site, indoor_office, indoor_home, event_venue]
     platform: ground_fixed
@@ -967,8 +970,8 @@ waveforms:
       symbol_rate_note: "Sirius: 1275 OFDM symbols per 347.38 ms transmission frame = 3670 symbols/s, i.e. one OFDM symbol per TDM physical frame (272.45 us); the patent says 'approximately 4 kHz'"
       bit_rate_bps: null
       deviation_hz: null
-      ofdm: {scs_hz: null, cp_us: null, fft_size: 2048, n_used: 1003, symbol_us: 272.45,
-             note: "1000 data carriers + 2 phase-reference carriers + 1 DC null (US 9,036,720). Subcarrier spacing about 4.1 kHz and guard about 30 us follow if the 1003 bins fill ~4.1 MHz (derived, unverified). XM numerology not public."}
+      ofdm: {scs_hz: [4000.067, 3893.75], cp_us: [22.46, 53.55], fft_size: 2048, n_used: [1003, 637], symbol_us: [272.456, 310.368],
+             note: "1000 data carriers + 2 phase-reference carriers + 1 DC null (US 9,036,720). Spacing and guard: US 8,260,192 figure 10 (Sirius 250 us + 22.45 us; XM 256.856 us + 53.512 us, 23 symbols and a synchronisation sequence of 61.5 us in 7.2 ms). Both measured on air 2026-12-27 in a stored recording."}
       spreading: null
       timing: {burst_ms: null, duty: 1.0, frame_ms: 347.38, slot_ms: null, superframe_ms: null, hop: null, note: "Sirius COFDM physical frame = 1000 symbols per the patent wording (1,275,000 data carriers per transmission frame); same transmission-frame timing as the satellite TDM"}
       spectral_marks: ["flat OFDM block centred on 2326.25 MHz (Sirius) or 2338.75 MHz (XM), between the satellite carriers", "strong (tens of dB above the satellite carriers) near a repeater", "two phase-reference carriers", "no single-carrier symbol-rate line"]
@@ -991,11 +994,13 @@ waveforms:
     sources:
       - {url: "https://docs.fcc.gov/public/attachments/FCC-07-215A1.pdf", supports: "repeater blocks 2324.1-2328.4 MHz (Sirius) and 2336.2-2341.3 MHz (XM)"}
       - {url: "https://patents.google.com/patent/US9036720", supports: "1000 data carriers, 2 phase-reference carriers, 1 DC null, 2048 IFFT, ~4 kHz FFT symbol rate, guard interval appended, pi/4-DQPSK, 1275 frames per transmission frame at 2.878676471 /s"}
+      - {url: "https://patents.google.com/patent/US8260192", supports: "both terrestrial numerologies (figure 10, text), two XM ensembles, frame formats of all four signals (figures 6, 7), band order (figure 5)"}
+      - {url: "https://docs.fcc.gov/public/attachments/FCC-10-82A1.pdf", supports: "repeater blocks 2324.54-2327.96 MHz (Sirius) and 2336.225-2341.285 MHz (XM)"}
       - {url: "https://patents.google.com/patent/US8391132", supports: "differentially encoded COFDM terrestrial signal with 1000 or more carriers; 255-bit PN sync (opened by a research sub-agent)"}
       - {url: "https://www.ecfr.gov/current/title-47/section-25.214", supports: "12 kW average EIRP and 13 dB PAPR limit"}
       - {url: "https://www.nab.org/documents/newsRoom/pdfs/021408_SDARS.pdf", supports: "2008 repeater counts: XM about 794, Sirius about 124 (opened by a research sub-agent)"}
       - {url: "https://www.sigidwiki.com/wiki/XM_Satellite_Radio", supports: "XM terrestrial 'COFDM: DQPSK' (secondary; opened by a research sub-agent)"}
-    unverified: ["subcarrier spacing and guard interval (derived)", "XM terrestrial numerology and whether it is one or two OFDM carriers", "current repeater locations", "min_snr_db"]
+    unverified: ["current repeater locations", "min_snr_db"]
     notes: "Indoors in a city the repeater block is often the only SDARS signal visible. Distinguish from 2.3 GHz WCS (band 30 LTE / n30 at 2305-2315 / 2350-2360 MHz) by band: SDARS repeaters never leave 2320-2345 MHz."
 
   # =====================================================================================================
@@ -1029,7 +1034,7 @@ waveforms:
       spreading: null
       timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null, note: "continuous carrier while the transmitter is on (carrier stays up during silence)"}
       spectral_marks: ["single constant-envelope carrier, 100-200 kHz occupied, on a 25 kHz grid offset from the TV channel edge", "many carriers inside one or a few vacant TV channels at intermodulation-free (non-uniform) spacings",
-                       "ultrasonic pilot / tone key near 32 kHz in the demodulated baseband (Shure tone key, Sennheiser pilot tone)", "frequency tolerance 0.005 % (+-25 kHz at 500 MHz)"]
+                       "supersonic tone in the demodulated baseband: 32.768 kHz crystal (Shure U1 / U2 / UC, TOA WS-5225), 30.720 or 32.768 kHz at 6 kHz deviation (FCC ID BEK9E3UH16), 29.997 kHz at 2 kHz (Lectrosonics IFBR1a), one of 256 tones from 25 to 32 kHz at 3 to 5 kHz (Lectrosonics Digital Hybrid)", "frequency tolerance 0.005 % (+-25 kHz at 500 MHz)"]
       emission_designator: "F3E (e.g. 200KF3E / 110KF3E; per-product designators not checked)"
     verify:
       sync: []
@@ -1055,7 +1060,13 @@ waveforms:
       - {url: "https://www.ecfr.gov/current/title-47/section-90.265", supports: "16 VHF wireless-microphone frequencies 169.445-171.905 MHz, 54 / 200 kHz, 50 mW"}
       - {url: "https://www.sennheiser.com/globalassets/digizuite/40941-en-ew_g4_specifications_manufacturer_declarations_06_2025.pdf", supports: "wideband FM, nominal / peak deviation +-24 / +-48 kHz, HDX compander, pilot-tone squelch, US frequency ranges"}
       - {url: "https://www.shure.com/en-US/insights/squelch-circuitry-technology-in-wireless-audio-systems", supports: "tone-key squelch carries battery / transmitter data; 32 kHz tone on ULX (seen in search-result text only; page body not readable)"}
-    unverified: ["pilot / tone-key frequency (about 32 kHz; exact value per vendor not confirmed)", "compander ratio", "emission_designator", "min_snr_db"]
+      - {url: "https://www.manualslib.com/manual/1391639/Shure-U2.html?page=3", supports: "Shure U2 service manual: tone key from a crystal, a continuous 32.768 kHz sine wave, its level sinks with the battery; 45 kHz deviation at 100 % modulation"}
+      - {url: "https://www.manualslib.com/manual/1288590/Shure-Uc1l.html?page=3", supports: "Shure UC1 service manual: the same 32.768 kHz tone key (search-result text)"}
+      - {url: "https://www.markertek.com/Attachments/Specifications/Lectrosonics/IFBR1A-VHF-Specifications.pdf", supports: "IFBR1a: pilot tone 29.997 kHz, 2 kHz deviation; +-20 kHz FM deviation; 100 Hz to 10 kHz"}
+      - {url: "https://www.manualsdir.com/manuals/336394/lectrosonics-um400.html?page=7", supports: "UM400: one of 256 supersonic tones between 25 and 32 kHz, chosen by the channel; +-75 kHz deviation"}
+      - {url: "https://daleproaudio.com/products/lectrosonics-smwb-single-battery-digital-hybrid-wireless-transmitter-block-b1-537-608-mhz", supports: "SMWB: pilot tone 25 to 32 kHz at 5 kHz deviation, +-75 kHz maximum, 25 or 100 kHz steps"}
+      - {url: "https://fccid.io/BEK9E3UH16/Parts-List/Tune-Up-Info/tuning-procedure-251956", supports: "tuning procedure of FCC ID BEK9E3UH16: pilot tone 32.768 or 30.720 kHz, about 6 kHz deviation (search-result text; the page refuses automated reading)"}
+    unverified: ["30.720 kHz tone (one filing only; not used)", "tone frequency of Sennheiser, Audio-Technica, AKG and Sony systems (not found in public data)", "compander ratio", "emission_designator", "min_snr_db"]
     notes: "Stage 2 separates analog mics from narrowband LMR (12.5 kHz, CTCSS < 260 Hz) and from digital mics (non-constant envelope, symbol-rate line). The 608-614 MHz (channel 37) slot is WMTS / radio astronomy, never mics. A sensor at an event sees dozens to hundreds of these within 470-608 MHz."
 
   - id: wireless_mic_digital
@@ -1152,7 +1163,7 @@ waveforms:
 
   - id: iem_ifb_fm_stereo
     name: "Wireless in-ear monitors (IEM) and IFB / cue receivers: analog wideband FM stereo multiplex (19 kHz pilot) or FM mono in the UHF TV band"
-    existing_entry: null
+    existing_entry: wireless_mic_uhf
     standards: ["proprietary; FM stereo multiplex with 19 kHz MPX pilot (same baseband structure as broadcast FM, 47 CFR 73.322 analogue)", "47 CFR 74 Subpart H / 15.236 frequency and power rules as wireless_mic_uhf"]
     regulation: {us: "as wireless_mic_uhf (74.802, 74.861, 15.236); IFB / cue also in LPAS bands 26.100-26.480, 161.625-161.775, 450-451 and 455-456 MHz (74.802(a))", ca: future, mx: future}
     bands_mhz: {us: [[470, 608], [614, 616], [653, 663], [941.5, 960], [26.1, 26.48], [161.625, 161.775], [450, 451], [455, 456]], ca: future, mx: future}
@@ -1190,7 +1201,7 @@ waveforms:
     sources:
       - {url: "https://www.sennheiser.com/globalassets/digizuite/40941-en-ew_g4_specifications_manufacturer_declarations_06_2025.pdf", supports: "SR IEM G4: wideband FM stereo (MPX pilot tone), MPX pilot 19 kHz / +-5 kHz, nominal / peak deviation +-24 / +-48 kHz, HDX compander, 50 mW max"}
       - {url: "https://www.ecfr.gov/current/title-47/section-74.802", supports: "LPAS bands incl. 26.1-26.48, 161.625-161.775, 450-451, 455-456 MHz used for cue / IFB"}
-    unverified: ["Shure PSM series multiplex parameters", "IFB product deviation and bands", "whether IEMs are certified under 74H / 15.236 as 'wireless microphones' (assumed)"]
+    unverified: ["Shure PSM series pilot deviation (the pilot is 19 kHz, 34 kHz nominal deviation: specification sheets, search-result text)", "IFB product deviation and bands", "whether IEMs are certified under 74H / 15.236 as 'wireless microphones' (assumed)"]
     notes: "Useful negative test against fm_broadcast and part15_fm_microtransmitter: same multiplex, but carrier in 470-608 / 941-960 MHz and no RDS."
 
   - id: dect_band_pro_audio
@@ -1557,7 +1568,7 @@ corrections_to_existing:
   - {id: am_broadcast, field: "source (HD AM sidebands)", was: "digital sidebands +-(5..15) kHz", should_be: "MA1 hybrid: tertiary +-0.36..4.72 kHz (under the analog audio), secondary +-5.09..9.45 kHz, primary +-10.36..14.72 kHz, PIDS at +-4.91 / +-9.63 kHz", source: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/NRSC-5-E_reference_documents.pdf"}
 
 gaps:
-  - "SiriusXM: exact satellite carrier centre frequencies, XM-band symbol rate / framing, COFDM subcarrier spacing and guard interval, any clear-text metadata; no public air-interface document exists."
+  - "SiriusXM: any clear-text metadata, the bits of the synchronisation words; no public air-interface document exists (rates, framing, numerology and centres were found on 2026-12-27: records sirius_xm, sirius_xm_terrestrial)."
   - "Digital wireless microphones (Shure, Sennheiser, Sony, Audio-Technica, Lectrosonics): modulation, symbol rate and framing are proprietary; FCC test reports on fccid.io were blocked (HTTP 403)."
   - "2.4 GHz wireless microphones (GLX-D, RODE, DJI, Sennheiser XS-D): no specification could be opened; record is a placeholder."
   - "WMAS (Sennheiser Spectera): subcarrier spacing, FFT size and TDD frame period not published; other vendors' US WMAS products not checked."

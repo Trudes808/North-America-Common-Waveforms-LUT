@@ -17,6 +17,8 @@ descriptor:
   timing: {burst_s: {min: 2.0e-3, max: 300.0e-3}, pri_s: [{min: 20.0e-3, max: 500.0e-3, note: repeats}]}
 requires: [bandwidth, burst]
 
+waveforms: [sensor_telemetry_433]   # repeated keyed frames (verified), then the checks of published sensor formats; 433.05-434.79 MHz only
+
 synth: {kind: ook_burst, bitrate: [1000.0, 10000.0], bits: [24, 200], repeats: [3, 8], repeat_gap_s: [0.01, 0.1]}
 sweep: {default: false, antenna_group: low, centers_hz: [433.92e6], rates_hz: [5.0e6], gain_start_db: 50}
 

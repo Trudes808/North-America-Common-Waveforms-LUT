@@ -40,19 +40,20 @@ TABLE = {
     "acars_vhf": (STANDARD, NOT_STATED), "air_band_voice": (STANDARD, FRAMES), "ais": (STANDARD, BURST), "aprs_ax25_1200": (STANDARD, NOT_STATED), "atsc3_tv": (STANDARD, STRETCH),
     "atsc_tv": (STANDARD, STRETCH), "ble_beacons_trackers": (STANDARD, BURST), "bluetooth_classic": (STANDARD, BURST), "bluetooth_le": (STANDARD, BURST), "bluetooth_le_data": (DECODED, BURST),
     "dect": (STANDARD, BURST), "dme": (STANDARD, BURST), "dmr": (STANDARD, FRAMES), "dstar": (STANDARD, FRAMES), "eas_same_afsk": (NOT_STATED, NOT_STATED), "flex": (STANDARD, NOT_STATED),
-    "fm_broadcast": (STANDARD, STRETCH), "hd_radio_fm": (STANDARD, STRETCH), "ieee802154_oqpsk": (STANDARD, BURST), "ism900_fhss_beacon_a": (STANDARD, BURST), "itron_ert": (STANDARD, BURST),
+    "fm_broadcast": (STANDARD, STRETCH), "hd_radio_fm": (STANDARD, STRETCH), "ieee802154_oqpsk": (STANDARD, BURST), "ism900_fhss_beacon_a": (STANDARD, BURST), "itron_ert": (STANDARD, BURST), "itron_idm": (STANDARD, BURST),
     "landis_gyr_gridstream_900": (DECODED, BURST), "lmr_analog_nbfm": (STANDARD, FRAMES), "lora_us915": (DECODED, BURST), "lte_downlink": (DECODED, STRETCH), "lte_m": (NOT_STATED, STRETCH),
-    "lte_ul": (DECODED, FRAMES), "mdc1200": (STANDARD, NOT_STATED), "mode_s_adsb_1090": (STANDARD, BURST), "nbiot": (STANDARD, STRETCH), "noaa_weather_radio": (STANDARD, STRETCH),
+    "lte_ul": (DECODED, FRAMES), "mdc1200": (STANDARD, NOT_STATED), "mode_s_adsb_1090": (STANDARD, BURST), "nbiot": (STANDARD, STRETCH), "neptune_r900": (STANDARD, BURST), "noaa_weather_radio": (STANDARD, STRETCH),
     "nr_fr1_dl": ("measured", STRETCH), "nr_ul": (DECODED, NOT_STATED), "nxdn": (DECODED, FRAMES), "p25_phase1": (STANDARD, FRAMES), "p25_phase1_lsm": (STANDARD, FRAMES),
-    "p25_phase2_tdma_outbound": (STANDARD, FRAMES), "pocsag": (STANDARD, NOT_STATED), "ssr_interrogation_1030": (STANDARD, BURST), "ssr_mode_ac_reply_1090": (STANDARD, BURST),
-    "uat_978": (STANDARD, BURST), "uat_978_ground_uplink": (STANDARD, BURST), "uhf_rfid_gen2_reader_900": (STANDARD, NOT_STATED), "vdl2_136975": (STANDARD, BURST),
+    "p25_phase2_tdma_outbound": (STANDARD, FRAMES), "packet_9600_g3ruh": (STANDARD, NOT_STATED), "pocsag": (STANDARD, NOT_STATED), "ssr_interrogation_1030": (STANDARD, BURST), "ssr_mode_ac_reply_1090": (STANDARD, BURST),
+    "uat_978": (STANDARD, BURST), "uat_978_ground_uplink": (STANDARD, BURST), "uhf_rfid_gen2_reader_900": (STANDARD, NOT_STATED), "vdl2_136975": (STANDARD, BURST), "vhf_dsc_ch70": (STANDARD, BURST),
     "wifi_80211b_dsss": (STANDARD, BURST), "wifi_awdl_apple": (DECODED, BURST), "wifi_direct_nan": (DECODED, BURST), "wifi_eht_80211be": (DECODED, BURST), "wifi_he_80211ax": (DECODED, BURST),
     "wifi_ht_80211n": (DECODED, BURST), "wifi_ofdm_80211ag": (DECODED, BURST), "wifi_vht_80211ac": (DECODED, BURST), "wisun_sun_fsk_900": (DECODED, BURST), "ysf_c4fm": (STANDARD, FRAMES),
     "zwave_908": (DECODED, BURST),
-    "bluetooth_le_ext_adv": (DECODED, BURST), "microwave_oven": ("measured", BURST), "nordic_esb_2g4_gfsk": (DECODED, BURST)}                                     # wave 3H
+    "bluetooth_le_ext_adv": (DECODED, BURST), "microwave_oven": ("measured", BURST), "nordic_esb_2g4_gfsk": (DECODED, BURST),
+    "zwave_lr_912": (STANDARD, BURST), "gps_l1_ca": (STANDARD, STRETCH), "glonass_l1of": (STANDARD, STRETCH), "galileo_e1_os": (STANDARD, STRETCH)}                                     # wave 3H
 # hard-keyed pulses have no edge at 99 %: the main lobe is stated. Voice under a designator fills less of it than the designator allows. An NB-IoT frame of the transmitter is keyed.
 LOBES = {"mode_s_adsb_1090", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "nbiot"}
-WIDER = {"air_band_voice", "fm_broadcast", "lmr_analog_nbfm", "mdc1200", "noaa_weather_radio", "p25_phase1_lsm", "ysf_c4fm"}
+WIDER = {"air_band_voice", "fm_broadcast", "lmr_analog_nbfm", "mdc1200", "noaa_weather_radio", "p25_phase1_lsm", "radiosonde_lms6", "ysf_c4fm"}
 # the product specification states a 20 dB bandwidth: 0.8 MHz at 250 kbit/s, of which the test transmitter (BT 0.5 at every rate) fills 0.48 MHz at 99 %
 SPEC = {"nordic_esb_2g4_gfsk": 1.75}
 
@@ -104,7 +105,7 @@ def test_the_extent_stated_is_the_transmitter_s(w):
     x, tr = sy.frames(rng)
     lead = int(1.3e-3 * sy.fs)
     x = np.concatenate([np.zeros(lead, np.complex64), np.asarray(x, np.complex64), np.zeros(lead, np.complex64)])
-    gap = {"dme": 14e-6, "ssr_interrogation_1030": 25e-6}.get(w, 5e-6 if sy.fs > 1e6 else 3e-4)
+    gap = {"dme": 14e-6, "ssr_interrogation_1030": 25e-6, "lte_laa_b46": 3e-4}.get(w, 5e-6 if sy.fs > 1e6 else 3e-4)
     truth = bursts_of(x, sy.fs, gap)
     v, d = run_stages(w, emission(Case(add_noise(x, sy.fs, sy.bw_hz, 20.0, rng, on_power(x)), sy.fs, sy.fc_hz, sy.bw_hz, tr, 20.0)))
     got = [ex.of(e) for r in (v, d) if r is not None for e in r.events or [] if not e.window]

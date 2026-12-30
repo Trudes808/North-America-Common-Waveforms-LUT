@@ -19,6 +19,7 @@ from nacw.core.events import span_event
 from nacw.core.types import Emission, StageRow
 from nacw.pipeline.attribution import Support, attribute
 from nacw.stage2_verify.base import Verifier
+from tests._stages import shows
 
 XPS = [pytest.param(np, id="numpy"), pytest.param("cupy", id="cupy", marks=pytest.mark.gpu)]
 
@@ -115,16 +116,24 @@ BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_rad
 BROADCAST_D = ["hd_radio_fm"]
 WIFI_FRONT_END = ["wifi_awdl_apple", "wifi_direct_nan", "wifi_eht_80211be", "wifi_he_80211ax", "wifi_ht_80211n",
                   "wifi_ofdm_80211ag", "wifi_vht_80211ac"]                     # phase 8F4: the shared OFDM front end
+WIFI_FRONT_END += ["dsrc_80211p", "public_safety_4940"]                         # 2026-12-27: the same front end at half clock
 NARROWBAND = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us915", "mode_s_adsb_1090", "nxdn",
               "p25_phase1", "p25_phase2_tdma_outbound", "pocsag", "uat_978", "wisun_sun_fsk_900", "zwave_908"]                                                       # phase 8F5/6, both stages
 AVIATION = ["acars_vhf", "air_band_voice", "dme", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975"]      # wave 3D: their decode is host work on what the verifier hands over
-WAVE_3G = ["landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900"]                                                             # both stages
+AVIATION += ["meteor_m_lrpt"]
+AVIATION += ["ils_localizer", "vor"]                                             # 2026-12-27, the same
+ZWAVE_LR = ["zwave_lr_912"]                                                             # both stages
+WAVE_3G = ZWAVE_LR + ["landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "neptune_r900", "itron_idm"]                                                             # both stages
 WAVE_3H = ["bluetooth_le_ext_adv", "nordic_esb_2g4_gfsk"]                                                                      # both stages
-LAND_MOBILE = ["ais", "aprs_ax25_1200", "dstar", "lmr_analog_nbfm", "mdc1200", "p25_phase1_lsm", "ysf_c4fm"]       # wave 3E, both stages
-NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
-                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + WAVE_3H + ["microwave_oven", "uat_978_ground_uplink"])
-NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
-                      + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G + WAVE_3H)
+WAVE_3J_V = ["dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "dji_ocusync_link", "dji_ocusync_uplink", "drone_wifi_link", "remote_id_astm_f3411", "remote_id_wifi", "wfb_broadcast_video"]
+WAVE_3J_D = ["dji_droneid_ocusync", "drone_wifi_link", "remote_id_astm_f3411", "remote_id_wifi", "wfb_broadcast_video"]
+LAND_MOBILE = ["ais", "aprs_ax25_1200", "dstar", "lmr_analog_nbfm", "mdc1200", "p25_phase1_lsm", "ysf_c4fm", "vhf_dsc_ch70", "packet_9600_g3ruh"]       # wave 3E, both stages
+NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["cv2x_pc5", "lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
+                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_V + ["microwave_oven", "uat_978_ground_uplink", "wifi_halow_80211ah"] + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"]
+                       + ["iem_ifb_fm_stereo", "wireless_mic_uhf"] + ["sirius_xm", "sirius_xm_terrestrial"])
+NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["cv2x_pc5", "lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
+                      + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_D + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"])
+NATIVE_VERIFY = sorted(NATIVE_VERIFY + ["iridium"])                    # its decode is host work on what the verifier hands over
 
 
 def test_native_declarations():
@@ -145,7 +154,7 @@ def test_native_rows_equal_each_row_alone(xp):
         fs = cuts[0][1]
         X = [xp.asarray(y) for y, _, _ in cuts]
         got = ver.verify_rows(X, fs, _rows(cuts))
-        assert any(r.verified for r in got) and not all(r.verified for r in got)
+        assert any(shows(wid, r) for r in got) and not all(shows(wid, r) for r in got)
         for x, (_, _, fc), r in zip(X, cuts, got):
             _same(ver.verify_iq(x, fs, fc), r, tol=1e-6 if xp is np else 0.1)
 

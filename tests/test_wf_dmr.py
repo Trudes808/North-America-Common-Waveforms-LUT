@@ -229,6 +229,15 @@ def test_sync_only_bursts_verify_but_never_confirm():
     assert d.payload == Payload.NOT_ATTEMPTED and d.encryption.startswith("not read")
 
 
+def test_idle_bursts_count_once():
+    """A repeater that sends idle bursts alone: one slot type (12 bits) and 3 for every different TACT, however long it goes on."""
+    idle = sy.data_burst_bits("BS_data", 5, sy.DT["idle"], sy.IDLE_BLOCK)
+    for n in (8, 14):
+        v, d, lvl = _run(_bs([(1 + k % 2, idle) for k in range(n)]), 25.0)
+        tacts = len({e.stats["word"] for e in d.events if e.kind == "TACT"})
+        assert v.verified and d.n_ok >= 2 * n - 2 and d.search["tried"] == 1 + tacts and d.integrity_bits == 12.0 + 3 * tacts, d.evidence
+
+
 def test_one_sync_does_not_verify():
     rng = np.random.default_rng(6)
     b = sy.data_burst_bits("MS_data", 1, 3, sy.preamble_csbk_block(5, 6))

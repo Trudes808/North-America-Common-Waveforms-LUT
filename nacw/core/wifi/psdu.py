@@ -7,7 +7,7 @@ PSDU octets and the FCS of every MPDU in it (one MPDU, or the subframes of an A-
 
 Chain per group (one rate / MCS / GI): cut a segment from the L-LTF to the last DATA symbol, channel from the two
 long symbols (non-HT) or from the HT-LTF (HT: its own spatial mapping and cyclic shifts), equalise, common phase
-and timing slope per symbol from the pilots (polarity p_{n+1} non-HT, p_{n+3} HT), soft demap with the per-tone
+and timing slope per symbol from the pilots (polarity p_{n+1} non-HT, p_{n+3} HT, whose base values turn by a place a symbol), soft demap with the per-tone
 noise variance, deinterleave, depuncture, Viterbi traced back from state 0 after the six tail bits
 (16 + 8 LENGTH + 6), descramble from the first 7 SERVICE bits, octets LSB first. Only packed octets move to the
 host. A-MPDU (HT-SIG Aggregation = 1): subframes are walked from offset 0 (delimiter: MPDU length in bits 4-15,
@@ -140,7 +140,7 @@ def _group_decode_parts(parts: list, kind: str, rate_key, n_sym: np.ndarray, len
     g, valid = orx.extract_symbols(seg, d0, S, NFFT, cp, cfo_hz=cfo, fs=FS, backoff=min(BACKOFF, cp // 2),
                                    used_bins=bins)
     xe, nvar = orx.equalize(g, H, noise_var=nv)
-    pil = wseq.pilots(S, first=pol0, xp=xp)
+    pil = wseq.pilots(S, first=pol0, xp=xp, rotate=kind == "ht")
     xe, _, _ = orx.track_common_phase(xe, pc, pil, weights=xp.abs(H) ** 2, grid_bins=bins, slope=True)
     nvar = xp.ascontiguousarray(nvar)
     dcx = xp.asarray(dc)

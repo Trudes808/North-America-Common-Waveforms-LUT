@@ -21,6 +21,8 @@ What is tested, and what does not have it
   * SYLLABLES: of the blocks of 40 ms within 10 dB of the loud ones, the loud (90th percentile) stand 3.5 dB or more over the soft (20th). Data and
     tones keep one level, also when they are keyed on and off (SAME bursts on AM, on-off keying, pulse trains, ACARS).
   * NO MINIMUM-SHIFT KEYING of 1200 / 2400 Hz: the squared modulation has no steady lines at 2400 and 4800 Hz (ACARS, item of its own).
+  * NO NAVIGATION AID: a VOR and a localizer may carry speech too (108 to 117.95 MHz, never here). A carrier with a VOR's swung 9960 Hz subcarrier or a localizer's 90 / 150 Hz pair is
+    theirs (core.dsp.navaid.aid_on; asked only where all else passes).
   * 3 to 60 % rms modulation (47 CFR 87.141(a): at most 100 % on the peaks).
 
 What it cannot tell apart: any other speech-like double-sideband AM on an air-band channel. Speech carries no check, so VERIFIED is the ceiling. A
@@ -32,7 +34,8 @@ import math
 
 import numpy as np
 
-from ...core.dsp import am
+from ...core.backend import xp_of
+from ...core.dsp import am, navaid
 from ...core.events import span_event
 from ...core.extent import FRAMES, STANDARD, Extent
 from ..base import LOG10_2, Verifier
@@ -130,6 +133,11 @@ class AirBandVoiceVerifier(Verifier):
         per = [[] for _ in fcs]
         for i, r in enumerate(s.carrier):
             per[int(a.row[r])].append((float(a.f0[r]), float(a.line_db[r]), float(s.t0[i]), float(s.t1[i]), measure(s, i, msk[i])))
+        ask = [b for b, q in enumerate(per) if any(not e[4]["fails"] for e in q)]
+        if ask:
+            for b, aid in zip(ask, navaid.aid_on(X[xp_of(X).asarray(np.array(ask))], fs)):
+                for e in per[b] if aid else ():
+                    e[4]["fails"].append(f"the carrier is a {aid}'s: its navigation tones are on it")
         lines = np.bincount(a.row, minlength=len(fcs)) if len(a.row) else np.zeros(len(fcs), int)
         return [self._result(fc, q, int(n)) for fc, q, n in zip(fcs, per, lines)]
 

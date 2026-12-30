@@ -361,7 +361,7 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
         if nid_bits.min() == nid_bits.max():               # a constant NID (dead carrier) is a BCH codeword: never counted
             continue
         nac, duid, e = nid_decode(nid_bits)
-        if nac is None:
+        if nac is None or (nac, duid) in ((0, 0), (0xFFF, 0xF)):   # nor one that is constant but for the bits corrected
             continue
         n_ok += 1
         n_nid += 1

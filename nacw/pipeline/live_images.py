@@ -14,7 +14,11 @@ stronger than something decodable would have been detected and cut. Its entry sa
 
 A search may name places it does not count a find at (VerifyResult.places); they are asked as well, and what is a copy there is remembered.
 
-Not here: the edge of the band. Two channels one sample rate apart hold the same samples and become two entries (file mode keeps one)."""
+Not here: the edge of the band. Two channels one sample rate apart hold the same samples and become two entries (file mode keeps one).
+
+Hardly here: the products of clipping and mixing (images.find_products). They are asked of two finds of one waveform, and a live search hands over one channel's: only
+finds of one result are compared. What is missing: finds of the last seconds kept with their keys and their stream time, handed in beside the result that asks, and a way
+back for an entry that a product opened before the message itself was searched for."""
 from __future__ import annotations
 
 import time
@@ -149,7 +153,7 @@ class LiveImages:
         """An entry no stage identified, most of whose boxes are copies, is named so."""
         if not self._copies or not self.cfg.guesses or e.waveform_id or e.kind != "detection" or e.stage_level > Level.CANDIDATE:
             return
-        ds = [d for d in list(self._evidence.get(e.eid, ()))[-ASKED:] if hasattr(d.source, "read_rows") and hasattr(d.source, "n_total")]
+        ds = [d for d in list(self._seen_of(e.eid))[-ASKED:] if hasattr(d.source, "read_rows") and hasattr(d.source, "n_total")]
         ds = [d for d in ds if d.source is ds[-1].source]
         c = next((c for look, c in reversed(self._copies) if look == e.look and ds and freq_overlaps(c.f_lo, c.f_hi, ds[-1].f_lo - ds[-1].bin_hz, ds[-1].f_hi + ds[-1].bin_hz)
                   and c.f_hi - c.f_lo >= 0.3 * ds[-1].bw), None)

@@ -39,7 +39,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..backend import xp_of
+from ..backend import to_host, xp_of
 from ._util import fft_of
 from .vsb import FIELD_SEGMENTS, PN511_LEN, PN511_START, PN63_LEN, PN63_STARTS, SEGMENT_SYMBOLS, SEGMENT_SYNC
 
@@ -104,6 +104,36 @@ def pn511_agreement(ys, n_segments: int, phase):
     k = xp.where(inside, agree, 0).sum(axis=1)
     n = inside.sum(axis=1).astype(xp.int64) * PN511_LEN
     return k, n, agree
+
+
+ALIKE_SEGMENTS = tuple(d for d in range(-40, 41) if abs(d) >= 8)       # data segments around each field sync that are compared from field to field
+ALIKE_LEAST = 1.05                                                    # below this the fields are taken for different ones (81 000 signs a pair: chance reaches 1.01)
+
+
+def fields_alike(ys, n_segments: int, phase):
+    """(B,) host: how many times over the field syncs of a window are counted, 1 for fields that differ and their number for one field sent again and again. The signs of the data symbols around
+    the syncs are compared field with field: a station's data differ, so do two stretches of noise; what repeats with the field period brings a chance match with the PN511 back in every field.
+    The variance of a sum of K equally distributed signs grows by the sum of their K x K correlations over K, which is what is returned."""
+    xp = xp_of(ys)
+    B, S = ys.shape[0], int(n_segments)
+    K = -(-S // FIELD_SEGMENTS)
+    if K < 2:
+        return np.ones(B)
+    yr = ys.real[:, : S * SEGMENT_SYMBOLS].astype(xp.float32)
+    yr = (yr - yr.mean(axis=1, keepdims=True)).reshape(B, S, SEGMENT_SYMBOLS)
+    sync = xp.asarray(phase).astype(xp.int64)[:, None] + FIELD_SEGMENTS * xp.arange(K, dtype=xp.int64)[None, :]
+    seg = sync[:, :, None] + xp.asarray(np.array(ALIKE_SEGMENTS, dtype=np.int64))[None, None, :]
+    inside = (seg >= 0) & (seg < S)
+    v = yr[xp.arange(B)[:, None, None], xp.clip(seg, 0, S - 1)][..., 4:]                   # (B, K, D, 828), without the segment syncs
+    v = xp.where(v > 0, xp.float32(1), xp.float32(-1)) * inside[..., None]
+    have = inside.astype(xp.float32)
+    R = xp.einsum("bids,bjds->bij", v, v)
+    n = xp.einsum("bid,bjd->bij", have, have) * v.shape[3]
+    R = xp.where(n > 0, R / xp.maximum(n, 1), 1.0)                                          # nothing to compare: taken for the same
+    real = (sync < S).astype(xp.float32)
+    R = xp.where(xp.eye(K, dtype=bool)[None], 1.0, R) * real[:, :, None] * real[:, None, :]
+    a = to_host(R.sum(axis=(1, 2)) / xp.maximum(real.sum(axis=1), 1)).astype(np.float64)
+    return np.where(a > ALIKE_LEAST, a, 1.0)
 
 
 def log10_binom_tail_half(n: int, k: int) -> float:

@@ -46,6 +46,24 @@ hard  = [a for a in boxes if a["nacw:label_type"] == "hard"]
 most 0.95); a verified label 0.95 to 0.99 from its false-alarm bound; a confirmed one 1.0. Nobody has measured how often a label with 0.8 is right.
 `nacw:log10_pfa` is a bound: the logarithm of the probability that noise or another signal gives this evidence, with the search paid for.
 
+## Labels
+
+Every name a label can be made of, with the records, the waveform ids behind it and the best level it can reach, is listed in [`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md#labels), generated from the look-up
+records. `NAME` below is such a name. It is the name of a **record** (a service, a band or a family: `cellular_downlink_700`, `ISM_900MHz_device`), not of a waveform id: the id is in `nacw:waveform` and `nacw:also`.
+
+| `core:label` | Says |
+|---|---|
+| `signal` | nothing named: an unknown, with `nacw:contains` where something inside it is known |
+| `~NAME` | an estimate, best guess or verified (`nacw:level` tells which) |
+| `NAME` | confirmed |
+| `~NAME/variant` or `NAME/variant` | the same, with a kind: from stage 1 one of the record's variants, from verified up what the demodulator read (a mode, a rate, a maker: `WiFi_2.4GHz/OFDM`, `LoRa_US915/62.5 kHz SF7`) |
+| `~A\|B`, `~A\|B\|C` | "A or B": stage 1 could not separate two or three records and no later stage has; more than three stay `signal`. In the live loop also the entries that explain a box equally well |
+| band and family names alone | the last rules: a burst in a band licensed to one service takes that record's name (`~cellular_uplink_850`), one in a band two services share a name that says so (`~pulses_3.45GHz_cellular_or_radar`); basis `rule_band_timing` |
+| `~DC_spur_LO_leakage`, `~receiver_clock_line`, `~receiver_image` | a product of the receiver: its oscillator, a line of its own, the copy of a stronger emission |
+| `~clock_interference`, `~spur_comb`, `~spur_comb_1MHz` | lines of a clock whose source is not known; a comb of them carries its spacing |
+
+The receiver's and the clock's names are best guesses and never more, as is every record without a waveform. An id whose highest level is below confirmed never gives a bare name by itself.
+
 ## Fields of an annotation
 
 Always there on a detection or added region: `core:sample_start`, `core:sample_count`, `core:freq_lower_edge`, `core:freq_upper_edge`, and the first six rows. A field
@@ -53,9 +71,9 @@ that is absent has nothing to say.
 
 | Field | Meaning |
 |---|---|
-| `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed |
+| `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed ([Labels](#labels)) |
 | `nacw:label_type` | `unknown`, `soft` (best guess or verified), `hard` (confirmed: a decode that passed its integrity check) |
-| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` |
+| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` (at least 24 bits jointly from the structure stage 2 located and a check of demodulated bits, net of everything tried, of which the check alone gives at least 12 (in most waveforms 16 or more)) |
 | `nacw:basis` | where the label comes from, one of the words below |
 | `nacw:own_evidence` | true: something decoded or matched inside this region carries the label |
 | `nacw:source` | `detector`: the box came in; `emitter_search`, `split`: added by the tool; `tightened`: an emission's own box, in the place of a detected one that was clearly too wide for it; `remainder`: what is left of such a box |
@@ -102,9 +120,11 @@ And of wave 3E:
 | Waveform | In `argus:decode` | Never returned by the demodulator |
 |---|---|---|
 | `p25_phase1_lsm` | network code, WACN, system, RFSS and site, channels, algorithm and key id | unit and talk-group numbers (`p25_phase1` is older and does return them) |
-| `lmr_analog_nbfm` | seconds keyed, deviation, CTCSS tone or DCS code | audio |
+| `lmr_analog_nbfm` | seconds keyed, deviation, what verified it, CTCSS tone, whether a DCS code is sent | audio, the number of the DCS code |
 | `aprs_ax25_1200` | frames, reports by class, hops asked and used | call signs, positions, texts |
+| `packet_9600_g3ruh` | frames, their kind (UI, I, S, U) and length | call signs, addresses, positions, content |
 | `mdc1200` | bursts by kind of operation | the unit number |
+| `vhf_dsc_ch70` (2026-12-27) | calls by kind of format specifier, lengths | identities of vessels and coast stations, positions, times, every other field |
 | `ais` | messages by type, stations by class | the station's identity, position, contents |
 | `ysf_c4fm` | frames by type, call mode, data type, deviation, route | call signs, the squelch code (a group number) |
 | `dstar` | headers read, through a repeater or not, emergency, kinds of slow data | call signs, texts, positions |
@@ -121,6 +141,8 @@ And of wave 3G:
 |---|---|---|
 | `landis_gyr_gridstream_900` | bit rates, frame kinds and lengths, how many frames pass the check, how many networks, how many frames are marked encrypted | addresses, clocks, uptimes, payloads, the check's start value (it names the utility) |
 | `uhf_rfid_gen2_reader_900` | command types and counts, Tari, backscatter link frequency, encoding, session, target, Q | Select masks, handles, acknowledged numbers, access data; tags are not read |
+| `neptune_r900` | how many messages, how many pass the check, their length | the meter number, the reading, flags: every field of the message |
+| `itron_idm` | packets, how many pass both checks, IDM or NetIDM, packet length | the endpoint number, readings, intervals, counters, flags |
 
 And of wave 3H:
 
@@ -129,6 +151,72 @@ And of wave 3H:
 | `nordic_esb_2g4_gfsk` | bit rates, length of the check, counts of frames, devices, acknowledgements and packet ids, lengths of payloads and addresses | addresses, payloads (they may be what somebody types), in any form |
 | `bluetooth_le_ext_adv` | channel, PHYs and coding, kinds of PDU, which header fields are present, octets of advertising data, the numbers of the AD types | advertiser addresses, set identifiers, names, the data |
 | `microwave_oven` | kind of supply, on-time, mains frequency, how far the carrier moves, its centre, on-periods | there is nothing else in it |
+
+And of the VHF navigation aids (2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `vor` | channel, carrier offset, subcarrier frequency, deviation ratio and depth; the station's Morse letters from a cut of about 15 s | the phase between the two 30 Hz modulations (the receiver's bearing), speech |
+| `ils_localizer` | channel, carrier offset, depth of the two tones together, one or two carriers; the Morse letters from a cut of about 16 s | the difference of the two depths (the receiver's side of the course), speech |
+
+And of the burst of 2026-12-27 (LRPT):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `meteor_m_lrpt` | whole frames, those with right words, frames of zeros, modulation, symbol rate, the spacecraft number | the frames' content: no picture is decoded |
+| `zwave_lr_912` | frame count, lengths and types, beams, how many networks, whether the payload is a security encapsulation | home and node ids, sequence numbers, noise and power reports, payloads |
+
+And of the trunked control channels:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `motorola_type2_control` | bit rate, words sent, passed and distinct, the share that passes, words by kind (first of a pair, system status, system number, other), the system's number | talk groups, radio numbers, what a word grants |
+| `edacs_control` | bit rate, messages passed and distinct, the share that passes | everything a message says |
+
+And of the wireless microphones (burst of 2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `wireless_mic_uhf` | carrier offset, width, deviation, frequency and deviation of the supersonic tone | sound: it is not demodulated |
+| `iem_ifb_fm_stereo` | carrier offset, width, deviation, offset and deviation of the 19 kHz pilot, how well the difference signal is locked to it | sound: it is not demodulated |
+
+And of 2026-12-27:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `dsrc_80211p`, `public_safety_4940` | channel width, how many frames pass the check per rate, frame lengths (least, median, greatest) | addresses, any header field, any octet of a body (a vehicle's message holds its position) |
+
+And of the burst of 2026-12-27:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `gps_l1_ca` | satellites (PRN), Doppler, C/N0, how many navigation words pass the parity, how many preambles | the words and every field of them (time, orbit, health); no position is computed |
+| `glonass_l1of` | channel numbers, Doppler, C/N0, how many time marks, how many navigation strings pass the check | the strings and every field of them (time, orbit, health); no position is computed |
+| `galileo_e1_os` | satellites (SVID), Doppler, C/N0, how many page parts, how many pages pass the CRC | the pages and every field of them (time, orbit, health, search and rescue, authentication); no position is computed |
+
+And of wave 3J (links of small unmanned aircraft):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `dji_droneid_ocusync` | bursts, messages whose checks hold, their kinds, lengths and version, shortest interval, SNR | the serial number, every position (aircraft, home, pilot), the clock, state flags, the identifier; no digest of them either |
+| `dji_ocusync_link`, `dji_ocusync_uplink` | generation (1, 2, 3), reference symbols or hops counted, time on | nothing is demodulated: the coding is not public |
+| `dji_lightbridge_link`, `dji_lightbridge_uplink` | bursts or hops counted, width | the same |
+| `drone_wifi_link` (Wi-Fi from an address block of a maker of drones, its cameras and accessories included), `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
+| `remote_id_astm_f3411` (Bluetooth LE), `remote_id_wifi` | kinds of message counted, carrier, senders told apart in memory | the aircraft's identifier, any position, the operator, texts, addresses |
+| `wfb_broadcast_video` | frames and links counted | the link's number, the contents |
+| `expresslrs_2g4`, `expresslrs_900` (a best guess at most) | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
+| `analog_video_fpv` | television system, lines and field pulses counted | no picture or sound is formed |
+
+And of the radiosondes (2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `radiosonde_rs41` | frames, blocks by kind, octets corrected, frame length, bit rate, channel | the sonde's serial number, frame number, position, measurements, settings |
+| `radiosonde_dfm` | frames, bits corrected, chip rate, channel | the sonde's serial number, position, time, measurements |
+| `radiosonde_imet4` | packets by kind, bit rate, channel | the sonde's position, time, measurements, what an attached instrument says |
+| `radiosonde_lms6` | blocks, frames, octets corrected, bit rate, channel | the sonde's number, position, time, measurements |
+
+Of the ids of 2026-12-27 without a row here (`cv2x_pc5`, `iridium`, `lte_laa_b46`, `sensor_telemetry_433`, `sirius_xm`, `sirius_xm_terrestrial`, `wifi_halow_80211ah`) their reports in `docs/dev/reports/` say what is read.
 
 ## Tight boxes
 
@@ -178,7 +266,7 @@ time searched.
 | `rule_band_timing` | a burst of fitting width and length in a licensed or shared band | `licensed band`, `burst in a shared band` |
 | `rule_clock_line` | a line of a clock of unknown source | `clock interference` |
 | `rule_receiver_line` | a line of the receiver | `receiver artefact` |
-| `rule_receiver_image` | the receiver's mirror image of a stronger emission | `receiver artefact`, record `receiver_image` |
+| `rule_receiver_image` | the receiver's mirror image of a stronger emission, or a product of one (clipping, mixing) on a frequency where nobody sends | `receiver artefact`, record `receiver_image` |
 
 `nacw:own_evidence` is true for `decoded_here`, `matched_here`, `packet_here`, and for `emitter_inside` from verified up (such a box holds frames of the emitter).
 `identity_elsewhere` is false: the box holds frames, but alone they would not carry the label.

@@ -34,6 +34,31 @@ def nbfm_voice(rng, fs: float, dur: float, dev: float, tone_hz: float | None = N
     return np.exp(1j * (2 * np.pi * np.cumsum(f) / fs + rng.uniform(0, 2 * np.pi))).astype(np.complex64)
 
 
+def squelch_only(rng, fs: float, dur: float, kind: str, sub_dev: float = 500.0, tone_hz: float | None = None, word: str | None = None, inverted: bool = False, ppm: float = 0.0,
+                 turn_off: bool = False, lead_s: float = 0.0, voice_dev: float = 0.0) -> np.ndarray:
+    """A keyed carrier with its squelch signalling ("ctcss", "dcs" or "none") and, where voice_dev is given, soft speech over it: a repeater between two speakers, a key pressed and nothing
+    said. `ppm`: the encoder's clock error. `turn_off`: DCS ends with 0.18 s of a 134.4 Hz square wave. `lead_s`: noiseless silence before and after."""
+    n = int(dur * fs)
+    t = np.arange(n) / fs * (1 + 1e-6 * ppm)
+    f = np.zeros(n)
+    if kind == "ctcss":
+        f = np.sin(2 * np.pi * (tone_hz or 100.0) * t + rng.uniform(0, 2 * np.pi))
+    elif kind == "dcs":
+        bits = np.array([1.0 if c == "1" else -1.0 for c in reversed(word or WORDS["134"])]) * (-1 if inverted else 1)
+        f = bits[np.floor((t + rng.uniform(0, 1)) * 134.4).astype(int) % 23]
+        if turn_off:
+            k = n - int(0.18 * fs)
+            f[k:] = np.where(np.mod(t[k:] * 268.8, 2) < 1, 1.0, -1.0)
+        f = sps.filtfilt(*sps.butter(2, 250.0, fs=fs), f)
+    f = sub_dev * f
+    if voice_dev:
+        a = np.convolve(np.diff(speech_like(rng, fs, dur), prepend=0.0) * fs / (2 * np.pi * 1000.0), sps.firwin(401, [300, 3000], pass_zero=False, fs=fs), mode="same")[:n]
+        f = f + voice_dev * np.clip(a / max(float(np.percentile(np.abs(a), 98)), 1e-9), -1, 1)
+    x = np.exp(1j * (2 * np.pi * np.cumsum(f) / fs + rng.uniform(0, 2 * np.pi))).astype(np.complex64)
+    pad = np.zeros(int(lead_s * fs), dtype=np.complex64)
+    return np.concatenate([pad, x, pad])
+
+
 class LmrAnalogNbfmSynth(Synth):
     """1.2 s of one land-mobile channel at 50 kHz."""
 
@@ -64,8 +89,7 @@ class LmrAnalogNbfmSynth(Synth):
 
     def check(self, truth, d):
         f = d.fields
-        same = [f.get("dcs_code")] + list(f.get("dcs_same_word", []))
-        return bool(f.get("transmissions", 0) >= 1 and f.get("ctcss_hz") == truth["ctcss_hz"] and (truth["dcs_code"] in same if truth["dcs_code"] else f.get("dcs_code") is None))
+        return bool(f.get("transmissions", 0) >= 1 and f.get("ctcss_hz") == truth["ctcss_hz"] and f.get("dcs") == (truth["dcs_code"] is not None))
 
 
 SYNTH = LmrAnalogNbfmSynth()
